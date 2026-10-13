@@ -53,3 +53,16 @@ export function resolveRequestId(incoming: unknown): string {
   }
   return newRequestId();
 }
+
+/**
+ * Thrown by pure validation helpers on any invalid input. Generic,
+ * client-safe message; HTTP mapping happens at the route layer.
+ */
+export class InputError extends Error {
+  readonly code = "control.bad_request" as const;
+
+  constructor(message = "Invalid request.") {
+    super(message);
+    this.name = "InputError";
+  }
+}

@@ -27,3 +27,4 @@ Typed at startup, fail-fast: `PORT` (1..65535, default 3001), `HOST` (default `1
 - Bounds: 1 MiB bodies, 10 s connections, 8 s requests. Logger OFF until the ADR-016 pipeline exists (never log bodies).
 - AuthN/Z: none yet — every route beyond `/health` and `/v1/openapi.json` must declare its permission when auth lands (SEC-AUTHZ-01); tenant scoping arrives with provisioning (SEC-TEN-01).
 - API keys (`src/keys.ts`, pure classification): prefix allow-list, FR-API-014 role matrix (secret + user token → `authenticated`, never bypass), secret-from-browser guard as defence-in-depth only. Returns kind/role, never key material.
+- Helpers (`src/refs.ts`, `src/pagination.ts`, `src/key-lifecycle.ts`): branded project refs, opaque keyset cursors with caps, rotation state machine (active → retiring + grace → revoked) with injected clocks. Key hashing/storage/last-used tracking live in the control DB (deferred).

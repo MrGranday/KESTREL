@@ -49,6 +49,8 @@ Entry format:
 - [2026-10-13] Languages: Rust (data plane, CLI, operator), TypeScript (control plane, Studio, SDKs), SQL — ADR-001 (PROPOSED)
 - [2026-10-13] Keys are opaque and prefixed (publishable/secret), not JWTs — SRS FR-API-013
 - [2026-10-13] Phase-plan task ID scheme P{E}-E{epic}-T{task} (e.g. P1-E06-T03); PHASE-0 (12 tasks) + PHASE-1 (20 tasks, E01–E08) created from SRS §16 — human to approve scope
+- [2026-10-13] Drafted ADR-011 (PROPOSED, recommends Fastify per SRS §10.1 narrowing + OpenAPI-first fit), ADR-009 (PROPOSED, documents constraints, provider+region left to human), ADR-012 (PROPOSED, IdP-vs-dogfood framed, no invented recommendation) — none Accepted, no building on them per AGENT §7
+- [2026-10-13] Registry check (no adoption): fastify 5.12.5 (2026-09-16, MIT, ~300 releases); hono 4.13.10 (2026-09-28, MIT, ~412 releases); latest majors of both rejected (<14d). — Source: `npm view` 2026-10-13 — Confidence: verified
 - [2026-10-13] New tables: RLS on, no default grants to client roles — SRS FR-SD-001
 - [2026-10-13] Security-critical code requires qualified human review regardless of author — AGENT.md §3, SECURITY.md §2
 

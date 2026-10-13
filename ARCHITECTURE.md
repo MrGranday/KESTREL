@@ -200,6 +200,7 @@ OpenTelemetry traces/metrics/logs in every service; structured JSON logs with re
 | 2026-10-13 | GATES-FIX | fmt reformats + `#[allow(non_snake_case)]` on test mods (traceability per TESTING.md §2); gates now: fmt PASS, clippy PASS, check PASS, test BLOCKED (no link.exe). No interface change. |
 | 2026-10-13 | PHASE-PLAN | Created `docs/phases/PHASE-0.md` (E01–E04) + `docs/phases/PHASE-1.md` (E01–E08) from SRS §16; P1-E01-T01 IN-PROGRESS, P1-E03-T01 stub noted. Docs-only, no runtime change. |
 | 2026-10-13 | PHASE-PLAN-2 | Added PHASE-2/3/4 stubs (all PLANNED); `git init` (no commits); Cargo.lock untracked. P1-E01-T02 blocked on ADR-009/Q-003; P1-E02 blocked on ADR-011/012. |
+| 2026-10-13 | GITIGNORE+BASELINE | Expanded `.gitignore` (Rust/Node/env/logs/tofu/OS/IDE; lockfiles kept tracked; verified via `git check-ignore`); initial commit 2011064 on `main` (33 files, tree clean). |
 
 ## 16. Glossary
 Control plane, data plane, Tier S/D/E, RLS, JWKS, LSN, PITR, outbox, idempotency key, App Plan, Time Machine, Safety Score, MCP — see SRS Appendix D. Add any new term here when first used.

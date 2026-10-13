@@ -18,8 +18,8 @@ Entry format:
 
 ## 1. Project snapshot (update when it changes)
 - Current phase: 0 (Discovery) — see `docs/phases/PHASE-0.md`
-- Last completed task: none
-- Repo state: not initialised
+- Last completed task: P1-E01-T01 (partial, committed 2011064) — next: P1-E01-T02 blocked on ADR-009/Q-003
+- Repo state: git initialised, `main` @ 2011064 (33 files); working tree clean; Cargo.lock tracked; target/node_modules/.env ignored (verified via check-ignore)
 - Primary languages: Rust, TypeScript, SQL (ADR-001 proposed)
 - Source documents: `docs/spec/SRS_v2.1.md` (requirements); `docs/phases/*` (plans)
 - [2026-10-13] Session note: `docs/phases/` is EMPTY and repo is NOT a git repo — no task ID could be selected per AGENT.md §0 step 5. Did minimal unblocking fix only (fmt + clippy allow). Next needs human: choose (a) create PHASE-0/1 plans, (b) git init + CI, or (c) next feature task ID.

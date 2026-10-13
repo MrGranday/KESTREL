@@ -18,7 +18,7 @@ Entry format:
 
 ## 1. Project snapshot (update when it changes)
 - Current phase: 1 (Core MVP) — see `docs/phases/PHASE-1.md` (P1-E02-T01 IN-PROGRESS partial)
-- Last completed task: batch pure-helpers + lifecycle + IaC skeleton (UNCOMMITTED on `task/P1-E02-T03-lifecycle-helpers`) — next: commit on approval (propose 2 commits: control-plane unit + infra unit)
+- Last completed task: CI workflow yaml (UNCOMMITTED on `task/P1-E02-T03-lifecycle-helpers`) — next: commit+push on approval, first Actions run is the validation
 - Repo state: remote `origin` = https://github.com/MrGranday/KESTREL.git; pushed: main (e736bef) + 3 task branches; tree clean; Cargo.lock tracked; target/node_modules/.env ignored
 - Primary languages: Rust, TypeScript, SQL (ADR-001 proposed)
 - Source documents: `docs/spec/SRS_v2.1.md` (requirements); `docs/phases/*` (plans)

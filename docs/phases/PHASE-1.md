@@ -10,7 +10,7 @@ Done when: hello-world service deploys through pipeline with traces.
 
 | Task | Title | Requirements | Depends | Acceptance | Status |
 |---|---|---|---|---|---|
-| P1-E01-T01 | Repo + CI gates skeleton (Makefile, fmt/lint/typecheck/unit, security scan stubs) | §16.5 | — | `make check` green on CI; `make ci` runs | IN-PROGRESS (Makefile + `crates/common` + `crates/gateway` stub exist; fmt/clippy/check PASS 2026-10-13; `cargo test` blocked by missing link.exe; no git history; no CI workflow yet) |
+| P1-E01-T01 | Repo + CI gates skeleton (Makefile, fmt/lint/typecheck/unit, security scan stubs) | §16.5 | — | `make check` green on CI; `make ci` runs | IN-PROGRESS (Rust fmt/clippy/check PASS locally, test blocked by link.exe; `.github/workflows/ci.yml` added: SHA-pinned actions, rust+node gates incl. `cargo test` on windows-latest; UNVALIDATED until first Actions run; UNCOMMITTED) |
 | P1-E01-T02 | IaC baseline + one K8s cluster + secrets + observability skeleton (OTel traces) | §14.1, NFR-OBS | P1-E01-T01 | Hello-world deploy with trace + `x-request-id` | IN-PROGRESS (skeleton only: versions/variables/provider + README; UNVALIDATED — no tofu binary/AWS here; UNCOMMITTED) |
 | P1-E01-T03 | ADRs Accepted (P0-E03-T02 carry-over if open) | §9.5 | P0-E03-T02 | Human Accepted marks | PLANNED |
 

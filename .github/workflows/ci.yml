@@ -1,0 +1,75 @@
+# KESTREL CI — P1-E01-T01 gates skeleton (AGENT.md §5, SECURITY.md SEC-SC-04).
+#
+# Hardening: third-party actions pinned by commit SHA (verified 2026-10-13
+# via the GitHub API; refresh by re-querying, never by memory), minimal
+# `contents: read` permission, no secrets in any step (safe on fork PRs).
+# No dependency or toolchain cache yet (kept minimal; add rust-cache + npm
+# cache only with pinned SHAs in a follow-up).
+#
+# Coverage: Rust gates (fmt, clippy -D warnings, check, test) on
+# windows-latest (MSVC linker present, so `cargo test` really runs) and the
+# TypeScript package gates (typecheck, lint, format:check, test) on Node
+# from `.nvmrc`. Direct cargo/npm commands (no `make`: Windows runners
+# lack it without choco — see Makefile header).
+#
+# NOTE: the matrix lists only TS packages present on THIS tree
+# (`packages/sdk-js` joins when its branch merges; keep in sync then).
+#
+# NOT yet in CI (follow-ups, each needs its own verification):
+# integration/isolation/contract suites (need Postgres harness), secret
+# scanning (enable push protection + secret scanning in repo settings),
+# dependency audit + licence check + SBOM, tofu validate/plan, fuzz smoke.
+
+name: ci
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable 2026-10-09
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - run: cargo fmt --all -- --check
+        shell: pwsh
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+        shell: pwsh
+      - run: cargo check --workspace --all-targets
+        shell: pwsh
+      - run: cargo test --workspace
+        shell: pwsh
+
+  node:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - services/control-plane
+    defaults:
+      run:
+        working-directory: ${{ matrix.package }}
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm test

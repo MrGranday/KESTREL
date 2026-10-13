@@ -204,6 +204,8 @@ OpenTelemetry traces/metrics/logs in every service; structured JSON logs with re
 | 2026-10-13 | P1-E05-T04-PARTIAL | `packages/sdk-js` scaffold (errors.ts, client.ts, index.ts; node:test 15/15 green; tsc strict green; 0 runtime deps). Typed resources deferred to P1-E03-T02. UNCOMMITTED branch `task/P1-E05-T04-sdk-scaffold`. |
 | 2026-10-13 | SDK-GATES | TS quality gates for sdk-js: eslint (recommended+type-checked+security, 0 errors) + prettier (clean); 8 devDeps pinned ≥14d per AGENT §6. Committed 23e0814 on `task/P1-E05-T04-sdk-scaffold` (merge needs human review). |
 | 2026-10-13 | ADR-SPIKES | Drafted ADR-009/011/012 as PROPOSED (ADR-011 recommends Fastify per SRS §10.1; 009/012 record documented constraints, decisions left to human). No status changes; no building on PROPOSED ADRs. |
+| 2026-10-13 | ADR-SPIKES-2 | Drafted ADR-006/008/013/014/016 as PROPOSED (013: NATS+PG queues; 014: KMS envelope+Vault-class; 016: OTel+Prom+ClickHouse+Grafana; 006 defers to ADR-009; 008 needs counsel). UNCOMMITTED; none Accepted. |
+| 2026-10-13 | ADR-DECISIONS | Human: AWS eu-central-1 initial region; IdP-first platform auth (selective dogfood). Recorded in ADR-009/012 (+006/014 follow-ons), all still PROPOSED pending review-before-accept. |
 
 ## 16. Glossary
 Control plane, data plane, Tier S/D/E, RLS, JWKS, LSN, PITR, outbox, idempotency key, App Plan, Time Machine, Safety Score, MCP — see SRS Appendix D. Add any new term here when first used.

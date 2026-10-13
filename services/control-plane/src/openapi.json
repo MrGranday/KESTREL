@@ -67,6 +67,50 @@
           "501": { "$ref": "#/components/responses/NotImplemented" }
         }
       }
+    },
+    "/v1/projects/{ref}": {
+      "get": {
+        "operationId": "getProject",
+        "summary": "Get one project by public ref (persistence arrives with the control database).",
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "pattern": "^[a-z0-9]{20}$" }
+          }
+        ],
+        "responses": {
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/v1/orgs": {
+      "get": {
+        "operationId": "listOrgs",
+        "summary": "List organisations, keyset-paginated (persistence arrives with the control database).",
+        "parameters": [
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "maxLength": 16 }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "maxLength": 4096 }
+          }
+        ],
+        "responses": {
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
     }
   },
   "components": {

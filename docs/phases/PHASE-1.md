@@ -20,7 +20,7 @@ Done when: create project via API; DB reachable; keys issued.
 
 | Task | Title | Requirements | Depends | Acceptance | Status |
 |---|---|---|---|---|---|
-| P1-E02-T01 | Control-plane API + schema (orgs, projects, keys metadata, audit) | FR-PL-001..008, FR-OP-001 | P1-E01-T02 | Lifecycle transitions audited + idempotent | IN-PROGRESS (partial: Fastify scaffold, health/openapi/orgs-validate, 7 tests green; auth + persistence deferred; UNCOMMITTED branch `task/P1-E02-T01-control-plane-scaffold`) |
+| P1-E02-T01 | Control-plane API + schema (orgs, projects, keys metadata, audit) | FR-PL-001..008, FR-OP-001 | P1-E01-T02 | Lifecycle transitions audited + idempotent | IN-PROGRESS (partial: scaffold + keys/refs/pagination wired (`GET /v1/projects/:ref`, `GET /v1/orgs` paginated, 30 tests green); auth + persistence deferred; UNCOMMITTED branch `task/P1-E02-T01-route-wiring`) |
 | P1-E02-T02 | Tier S provisioning (pre-warmed pool, per-project DB, `db/project-template/001_secure_defaults.sql` applied) | FR-DB-001, FR-PL-009, FR-SD-001 | P1-E02-T01 | Cross-tenant isolation test; p95 provision ≤ 60 s report | PLANNED (bootstrap SQL exists, operator wiring missing) |
 | P1-E02-T03 | Opaque prefixed keys (publishable/secret), `apikey` header, rotation grace | FR-API-013, FR-API-011, FR-PL-004 | P1-E02-T01 | Key-lifecycle + revocation tests | IN-PROGRESS (partial: `src/keys.ts` classification + matrix + guard; `src/refs.ts`/`pagination.ts`/`key-lifecycle.ts` pure helpers (26 tests green); HTTP wiring + DB-backed lifecycle/rotation deferred; UNCOMMITTED branch `task/P1-E02-T03-lifecycle-helpers`) |
 

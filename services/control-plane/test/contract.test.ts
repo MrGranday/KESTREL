@@ -16,7 +16,7 @@ await describe("control-plane contract (FR-API-008)", async () => {
     assert.ok(typeof spec === "object" && spec !== null);
     const paths = (spec as Record<string, unknown>)["paths"];
     assert.ok(typeof paths === "object" && paths !== null);
-    for (const path of ["/health", "/v1/openapi.json", "/v1/orgs"]) {
+    for (const path of ["/health", "/v1/openapi.json", "/v1/orgs", "/v1/projects/{ref}"]) {
       assert.ok(path in (paths as Record<string, unknown>), `spec missing ${path}`);
     }
 

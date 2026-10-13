@@ -18,7 +18,7 @@ Entry format:
 
 ## 1. Project snapshot (update when it changes)
 - Current phase: 0 (Discovery) — see `docs/phases/PHASE-0.md`
-- Last completed task: P1-E05-T04 (partial, UNCOMMITTED on `task/P1-E05-T04-sdk-scaffold`) — next: commit on approval, then human picks next task
+- Last completed task: SDK gates (committed 23e0814 on `task/P1-E05-T04-sdk-scaffold`) — branch merge needs human review (secrets-handling code); all other epics blocked on ADR decisions, see §6
 - Repo state: git initialised, `main` @ e736bef; working tree clean; Cargo.lock tracked; target/node_modules/.env ignored (verified via check-ignore)
 - Primary languages: Rust, TypeScript, SQL (ADR-001 proposed)
 - Source documents: `docs/spec/SRS_v2.1.md` (requirements); `docs/phases/*` (plans)

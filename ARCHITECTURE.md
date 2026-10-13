@@ -202,7 +202,7 @@ OpenTelemetry traces/metrics/logs in every service; structured JSON logs with re
 | 2026-10-13 | PHASE-PLAN-2 | Added PHASE-2/3/4 stubs (all PLANNED); `git init` (no commits); Cargo.lock untracked. P1-E01-T02 blocked on ADR-009/Q-003; P1-E02 blocked on ADR-011/012. |
 | 2026-10-13 | GITIGNORE+BASELINE | Expanded `.gitignore` (Rust/Node/env/logs/tofu/OS/IDE; lockfiles kept tracked; verified via `git check-ignore`); initial commit 2011064 on `main` (33 files, tree clean). |
 | 2026-10-13 | P1-E05-T04-PARTIAL | `packages/sdk-js` scaffold (errors.ts, client.ts, index.ts; node:test 15/15 green; tsc strict green; 0 runtime deps). Typed resources deferred to P1-E03-T02. UNCOMMITTED branch `task/P1-E05-T04-sdk-scaffold`. |
-| 2026-10-13 | SDK-GATES | TS quality gates for sdk-js: eslint (recommended+type-checked+security, 0 errors) + prettier (clean); 8 devDeps pinned ≥14d per AGENT §6. Committed 46d071e; gates work UNCOMMITTED on same branch. |
+| 2026-10-13 | SDK-GATES | TS quality gates for sdk-js: eslint (recommended+type-checked+security, 0 errors) + prettier (clean); 8 devDeps pinned ≥14d per AGENT §6. Committed 23e0814 on `task/P1-E05-T04-sdk-scaffold` (merge needs human review). |
 
 ## 16. Glossary
 Control plane, data plane, Tier S/D/E, RLS, JWKS, LSN, PITR, outbox, idempotency key, App Plan, Time Machine, Safety Score, MCP — see SRS Appendix D. Add any new term here when first used.

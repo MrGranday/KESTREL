@@ -18,7 +18,7 @@ Entry format:
 
 ## 1. Project snapshot (update when it changes)
 - Current phase: 1 (Core MVP) — see `docs/phases/PHASE-1.md`
-- Last completed task: merge of both task stacks into main (this merge) — next: read CI result, human merge review
+- Last completed task: CRLF fix (committed on `task/P1-E01-T01-crlf-fix`, pushed) � next: read CI result; local lint passes (exit 0), needs CI log if still red
 - Repo state: remote `origin` = https://github.com/MrGranday/KESTREL.git; Cargo.lock tracked; target/node_modules/.env ignored
 - Primary languages: Rust, TypeScript, SQL (ADR-001 proposed)
 - Source documents: `docs/spec/SRS_v2.1.md` (requirements); `docs/phases/*` (plans)

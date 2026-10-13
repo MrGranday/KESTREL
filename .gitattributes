@@ -1,0 +1,4 @@
+# Deterministic line endings: LF everywhere, on every platform.
+# Without this, Windows checkouts (core.autocrlf=true) produce CRLF files
+# and `prettier --check` (endOfLine: lf) fails — including in CI.
+* text=auto eol=lf

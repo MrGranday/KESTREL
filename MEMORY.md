@@ -18,7 +18,7 @@ Entry format:
 
 ## 1. Project snapshot (update when it changes)
 - Current phase: 1 (Core MVP) — see `docs/phases/PHASE-1.md`
-- Last completed task: CRLF fix (committed on `task/P1-E01-T01-crlf-fix`, pushed) � next: read CI result; local lint passes (exit 0), needs CI log if still red
+- Last completed task: Studio scaffold (Vite+React shell + health card + helpers, all gates green incl. vite build, UNCOMMITTED on `task/P1-E07-T01-studio-scaffold`) � next: commit on approval
 - Repo state: remote `origin` = https://github.com/MrGranday/KESTREL.git; Cargo.lock tracked; target/node_modules/.env ignored
 - Primary languages: Rust, TypeScript, SQL (ADR-001 proposed)
 - Source documents: `docs/spec/SRS_v2.1.md` (requirements); `docs/phases/*` (plans)
@@ -67,6 +67,12 @@ Entry format:
 - globals — 17.12.0 — MIT — 2026-10-13 — 42d (released 2026-09-01; 17.13.0 was 12d, rejected) — dev-only env globals
 - prettier — 3.9.9 — MIT — 2026-10-13 — 20d (released 2026-09-23; 3.9.10 was 3d, rejected) — dev-only formatter
 - eslint-plugin-security — 4.1.0 — Apache-2.0 — 2026-10-13 — 16d (released 2026-09-27; 4.2.0 was 12d, rejected; line revived 2026 after 3.0.1/2024) — dev-only security rules
+- react — 19.3.0 — MIT — 2026-10-13 — 34d (released 2026-09-09) — runtime dep of apps/studio
+- react-dom — 19.3.0 — MIT — 2026-10-13 — 34d — runtime dep of apps/studio
+- vite — 8.3.1 — MIT — 2026-10-13 — 19d (released 2026-09-24; 8.3.2–8.3.4 too fresh, rejected) — dev-only bundler for apps/studio
+- @vitejs/plugin-react — 6.0.0 — MIT — 2026-10-13 — ~7mo (released 2026-03-12; 6.1.2 is 8d, rejected; peer vite ^8 satisfied) — dev-only JSX transform
+- @types/react / @types/react-dom — 19.3.0 — MIT — 2026-10-13 — 34d — dev-only types matching react 19.3.0
+- eslint-plugin-react-hooks — 7.1.1 — MIT — 2026-10-13 — ~6mo (released 2026-04-17) — dev-only hooks rules (flat config key is `flat.recommended` in v7)
 
 ## 5. Lessons and gotchas
 - [2026-10-13] [GATES-FIX] TESTING.md §2 requires test names like `fr_db_003__...` (double underscore) but `cargo clippy -- -D warnings` denies `non_snake_case`. Fix: `#[allow(non_snake_case)]` on each `#[cfg(test)] mod tests` with traceability comment — preserves requirement IDs, keeps gate green. — Source: clippy output + fix verified
@@ -77,6 +83,8 @@ Entry format:
 - [2026-10-13] [SDK-GATES] 2 remaining `security/detect-object-injection` warnings are test-stub header reads with constant keys — reviewed known-safe, rule stays ON. Never disable a security rule to silence lint (AGENT.md §8). — Source: eslint output
 - [2026-10-13] [CONTROL-PLANE] Fastify v5 AJV defaults are NOT fail-closed: `removeAdditional:true` silently strips unknown fields (kills `additionalProperties:false` enforcement) and `coerceTypes:'array'` silently retypes scalars (`42`→`"42"`). Overridden in `src/app.ts` (`removeAdditional:false, coerceTypes:false`) — verified in installed `default-ajv-options.js`, tests prove rejection. Never trust framework validation defaults. — Source: node_modules/@fastify/ajv-compiler + node --test
 - [2026-10-13] [CONTROL-PLANE] Wire-shape bug caught by contract test: internal `requestId` serialized as `requestId` instead of SRS §11.4 `request_id`. Fixed in `errorBody()` mapper. Contract tests earn their keep. — Source: node --test failure output
+
+- [2026-10-13] [STUDIO] eslint-plugin-react-hooks v7 moved the flat config to `configs.flat.recommended` (`configs["flat/recommended"]` is undefined) and flags sync setState-in-effect (fixed via useState initializers) + `any` from import.meta.env (fixed with unknown narrowing). � Source: eslint output
 
 ## 6. Open questions / NEEDS-VERIFICATION
 | ID | Question | Blocks | Owner | Status |

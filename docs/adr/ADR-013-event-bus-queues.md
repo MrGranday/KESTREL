@@ -1,6 +1,6 @@
 # ADR-013 — Event bus and queue choice
 
-- **Status:** PROPOSED (human acceptance required; no bus is provisioned until Accepted)
+- **Status:** ACCEPTED 2026-10-13
 - **Date:** 2026-10-13
 - **Deciders:** (human owners)
 - **Context:** SRS §9.3 prescribes NATS JetStream (or equivalent) for the event bus — small footprint, simple ops, subject-based routing for tenants — with Kafka only if volume demands; and Postgres-native queues (SKIP LOCKED, leases) per project, transactional with data. ARCHITECTURE.md §4/§5 record NATS JetStream as the planned bus. Metering/caps (P1-E06) and notifications ride this bus.

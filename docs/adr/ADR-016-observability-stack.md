@@ -1,6 +1,6 @@
 # ADR-016 — Observability stack
 
-- **Status:** PROPOSED (human acceptance required; note: no vendor lock-in per §9.3)
+- **Status:** ACCEPTED 2026-10-13
 - **Date:** 2026-10-13
 - **Deciders:** (human owners)
 - **Context:** SRS §9.3 prescribes OpenTelemetry everywhere, VictoriaMetrics/Prometheus metrics, ClickHouse for logs/traces, Grafana internal — chosen for low cost per GB of logs (§14.4 cost lever 5) and OTel vendor neutrality. NFR-OBS-001 already mandates `x-request-id` + trace propagation; the gateway stub and SDK already emit/propagate request IDs. ARCHITECTURE.md §12 sets the OTel baseline.

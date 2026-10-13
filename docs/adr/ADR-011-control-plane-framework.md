@@ -1,6 +1,6 @@
 # ADR-011 — Control-plane framework
 
-- **Status:** PROPOSED (human acceptance required before building P1-E02; AGENT.md §7)
+- **Status:** ACCEPTED 2026-10-13 (Fastify) — P1-E02 may now build on this
 - **Date:** 2026-10-13
 - **Deciders:** (human owners)
 - **Context:** The control plane (orgs, projects, keys, billing, audit) is TypeScript per SRS §9.2. SRS §9.3 lists "Fastify/Hono or NestJS"; SRS §10.1 narrows to **Fastify/Hono**, OpenAPI-first, Postgres. Constraints: contract-first OpenAPI (§16.5), allow-list schema validation at every boundary (SEC-CODE-01), shared types with Studio/SDK, fastest iteration (§9.3).

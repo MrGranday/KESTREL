@@ -18,7 +18,7 @@ Entry format:
 
 ## 1. Project snapshot (update when it changes)
 - Current phase: 0 (Discovery) — see `docs/phases/PHASE-0.md`
-- Last completed task: ADR decisions recorded (UNCOMMITTED on `task/P0-E03-T03-adr-spikes`) — branch merge + ADR acceptances need human review; see §6
+- Last completed task: ADR acceptance (UNCOMMITTED on `task/P0-E03-T03-adr-spikes`) — next: P1-E01-T02 IaC (AWS eu-central-1) or P1-E02-T01 Fastify scaffold, on your go
 - Repo state: git initialised, `main` @ e736bef; working tree clean; Cargo.lock tracked; target/node_modules/.env ignored (verified via check-ignore)
 - Primary languages: Rust, TypeScript, SQL (ADR-001 proposed)
 - Source documents: `docs/spec/SRS_v2.1.md` (requirements); `docs/phases/*` (plans)
@@ -51,7 +51,7 @@ Entry format:
 - [2026-10-13] Phase-plan task ID scheme P{E}-E{epic}-T{task} (e.g. P1-E06-T03); PHASE-0 (12 tasks) + PHASE-1 (20 tasks, E01–E08) created from SRS §16 — human to approve scope
 - [2026-10-13] Drafted ADR-011 (PROPOSED, recommends Fastify per SRS §10.1 narrowing + OpenAPI-first fit), ADR-009 (PROPOSED, documents constraints, provider+region left to human), ADR-012 (PROPOSED, IdP-vs-dogfood framed, no invented recommendation) — none Accepted, no building on them per AGENT §7
 - [2026-10-13] Drafted ADR-006/008/013/014/016 (all PROPOSED, all from SRS §9.3/§4.5 + SECURITY §6): 006 S3+CDN behind adapter (concretised by ADR-009); 008 needs counsel sign-off; 013 NATS JetStream + Postgres queues; 014 AWS KMS envelope, store TBD; 016 OTel + Prometheus + ClickHouse + Grafana. — Source: docs/adr/ — Confidence: verified
-- [2026-10-13] Human decided: initial managed region = AWS eu-central-1 (Frankfurt); platform auth = external IdP first, dogfood selectively. Recorded in ADR-009/012/006/014 as PROPOSED — acceptance still pending human review. — Source: human direction 2026-10-13 — Confidence: verified (decision), not yet Accepted
+- [2026-10-13] Human accepted all 8 drafted ADRs (006/008/009/011/012/013/014/016); ADR-008 accepted in principle with counsel countersign still required (permissive-only rule stays until countersigned). Unblocks P1-E01-T02 + P1-E02. — Source: human direction 2026-10-13 — Confidence: verified
 - [2026-10-13] Registry check (no adoption): fastify 5.12.5 (2026-09-16, MIT, ~300 releases); hono 4.13.10 (2026-09-28, MIT, ~412 releases); latest majors of both rejected (<14d). — Source: `npm view` 2026-10-13 — Confidence: verified
 - [2026-10-13] New tables: RLS on, no default grants to client roles — SRS FR-SD-001
 - [2026-10-13] Security-critical code requires qualified human review regardless of author — AGENT.md §3, SECURITY.md §2
@@ -80,8 +80,8 @@ Entry format:
 |---|---|---|---|---|
 | Q-001 | Final product name, trademark and domain | public docs, package names | human | open |
 | Q-002 | Legal review of reuse candidates (PostgREST-class, auth server, realtime) and open-core boundary (ADR-002, ADR-008) | P1 service choices | human + counsel | open |
-| Q-003 | First cloud provider, region, object store, startup credits (ADR-006, ADR-009) | infra tasks | human | decided 2026-10-13: AWS eu-central-1; acceptance + credits pending |
-| Q-004 | Platform-user authentication approach (ADR-012) | control-plane auth | human | decided 2026-10-13: IdP first, selective dogfood; IdP product + acceptance pending |
+| Q-003 | First cloud provider, region, object store, startup credits (ADR-006, ADR-009) | infra tasks | human | ACCEPTED 2026-10-13: AWS eu-central-1 (credits still open) |
+| Q-004 | Platform-user authentication approach (ADR-012) | control-plane auth | human | ACCEPTED 2026-10-13: IdP first, selective dogfood (IdP product still open) |
 | Q-005 | Payments provider and PCI scope (ADR-010) | billing tasks | human | open |
 | Q-006 | Email/SMS provider choices (ADR-015) | notifier | human | open |
 | Q-007 | Supabase batch-2 audit reading (SRS §19.8) | compatibility claims | AI + human | open |

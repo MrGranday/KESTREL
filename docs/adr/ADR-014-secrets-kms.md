@@ -1,6 +1,6 @@
 # ADR-014 — Secret manager and KMS
 
-- **Status:** PROPOSED (concrete KMS product follows the ADR-009 cloud decision)
+- **Status:** ACCEPTED 2026-10-13 (AWS KMS; secrets-store product still open)
 - **Date:** 2026-10-13
 - **Deciders:** (human owners)
 - **Context:** SRS §9.3 prescribes cloud KMS envelope encryption plus a Vault/OpenBao-class store; SECURITY mandates secrets only via the secret-manager interface (SEC-SEC-01), redaction by type (SEC-SEC-02), rotation procedures (SEC-SEC-03), and per-tenant data keys wrapped by KMS master keys (SEC-CRYPTO-02). The codebase already assumes this interface (`crates/common` config/redaction docs reference it).

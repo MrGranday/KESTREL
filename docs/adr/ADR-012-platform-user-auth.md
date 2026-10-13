@@ -1,6 +1,6 @@
 # ADR-012 — Platform-user authentication (Studio/CLI users)
 
-- **Status:** PROPOSED (human review before Accepted; decision input recorded 2026-10-13)
+- **Status:** ACCEPTED 2026-10-13 (IdP first, selective dogfood; IdP product still open)
 - **Date:** 2026-10-13
 - **Deciders:** (human owners)
 - **Context:** Platform identities (humans using Studio/CLI) are separate from application end users (SRS FR-AU-005; ARCHITECTURE.md §7). Privileged platform roles require MFA/hardware keys and step-up auth (SECURITY SEC-AUTHN-04, SEC-AUTHZ-05). Human decision (2026-10-13): **external IdP first; dogfood our own auth service selectively** (non-critical surfaces only, after the auth service is proven).

@@ -27,7 +27,7 @@
 |---|---|---|---|---|---|
 | P0-E03-T01 | Per-service STRIDE draft (gateway, data-api, auth, control-plane, storage, realtime, functions) | §13.1, SECURITY §4 | — | Threat tables in PR + human review | PLANNED |
 | P0-E03-T02 | ADR-001 (languages), ADR-002 (reuse vs rewrite), ADR-003 (Tier S), ADR-009 (cloud/region) to ACCEPTED | §9.5, §4.4 | P0-E02-T02 | 4 ADRs Accepted by human; MEMORY §3 updated | PLANNED (all PROPOSED) |
-| P0-E03-T03 | ADR-006/008/011/012/013/014/016 spike decisions (object store, licence boundary, control-plane framework, platform auth, bus, KMS, observability) | §9.5 | — | Spike notes; PROPOSED ADRs, no building beyond spike | IN-PROGRESS (all 7 drafted; 009/011/012 committed 4fb1dd5; human decisions recorded for 009/012; none Accepted) |
+| P0-E03-T03 | ADR-006/008/011/012/013/014/016 spike decisions (object store, licence boundary, control-plane framework, platform auth, bus, KMS, observability) | §9.5 | — | Spike notes; PROPOSED ADRs, no building beyond spike | IN-PROGRESS (all 7 drafted; 009/011/012 committed 4fb1dd5; all 8 Accepted 2026-10-13, 008 counsel countersign outstanding) |
 
 ## E04 — Benchmarks + prototype (SRS §9.4, §12.2, §7.1)
 

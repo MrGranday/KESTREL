@@ -1,6 +1,6 @@
 # ADR-009 — First cloud, region, and BYO-cloud abstraction
 
-- **Status:** PROPOSED (human review before Accepted; decision input recorded 2026-10-13)
+- **Status:** ACCEPTED 2026-10-13 (AWS, eu-central-1)
 - **Date:** 2026-10-13
 - **Deciders:** (human owners)
 - **Context:** SRS A-09 and §9.5/§16.1 require one major cloud + Kubernetes + low-egress object store, with cloud-specific code behind adapters and a documented exit path from day one. SRS §14.4 (illustrative FinOps model) shows egress/CDN strategy and idle-project density dominate cost. Human decision (2026-10-13): **AWS, region eu-central-1 (Frankfurt)** as the initial managed deployment region.

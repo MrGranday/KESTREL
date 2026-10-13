@@ -1,6 +1,6 @@
 # ADR-008 — Licence model / open-core boundary
 
-- **Status:** PROPOSED (legal sign-off required; AGENT.md §6 and §8.5 — AGPL/SSPL/BUSL need counsel)
+- **Status:** ACCEPTED IN PRINCIPLE 2026-10-13 — counsel countersign still required before any copyleft (AGPL/SSPL/BUSL) reuse; permissive-only rule stays in force until countersigned
 - **Date:** 2026-10-13
 - **Deciders:** (human owners + counsel)
 - **Context:** SRS §4.5 proposes: permissive-or-AGPL core (data plane, CLI, SDKs, local stack), commercial/source-available Studio/Simple-Mode/governance/SSO/FinOps, open template registry with revenue share. SRS §4.4 adds a licence gate for every reused component (MIT/Apache-2.0/BSD fine; AGPL/SSPL/BUSL need legal sign-off). No AI agent can make this decision — it is recorded here for counsel review.

@@ -1,6 +1,6 @@
 # ADR-006 — Object-store provider and egress strategy
 
-- **Status:** PROPOSED (concrete provider follows the ADR-009 cloud decision)
+- **Status:** ACCEPTED 2026-10-13 (CDN confirmation against §14.4 math at implementation time)
 - **Date:** 2026-10-13
 - **Deciders:** (human owners)
 - **Context:** SRS §9.3 prescribes S3-compatible object storage with a low-egress provider where possible, plus CDN, because egress dominates storage cost (§14.4). SRS A-09 and §4.4 require provider adapters and a documented exit path. Storage accounting/quotas are P1 requirements (FR-ST-006).

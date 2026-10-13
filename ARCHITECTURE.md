@@ -178,17 +178,19 @@ OpenTelemetry traces/metrics/logs in every service; structured JSON logs with re
 | ADR-003 | Tier S isolation (database-per-project on shared cluster) | Accept | PROPOSED | P0 |
 | ADR-004 | Branching / scale-to-zero approach | Separate DB per branch; CoW for Tier D | PROPOSED | P1 |
 | ADR-005 | Function runtime tier 1 | V8 isolate runtime | PROPOSED | P2 |
-| ADR-006 | Object store provider | S3-compatible, low egress | PROPOSED | P0 |
+| ADR-006 | Object store provider | S3 eu-central-1 + CDN, adapters | ACCEPTED | P0 |
 | ADR-007 | Realtime: reuse vs Rust | Benchmark gate | PROPOSED | P2 |
-| ADR-008 | Licence / open-core boundary | Legal review | PROPOSED | P0 |
-| ADR-009 | Cloud, region, BYO-cloud abstraction | One cloud, adapters | PROPOSED | P0 |
+| ADR-008 | Licence / open-core boundary | §4.5 stance; counsel countersign pending | ACCEPTED* | P0 |
+| ADR-009 | Cloud, region, BYO-cloud abstraction | AWS eu-central-1, adapters | ACCEPTED | P0 |
 | ADR-010 | Payments provider, PCI scope | Hosted checkout only | PROPOSED | P1 |
-| ADR-011 | Control-plane framework (Fastify/Hono/NestJS) and migration tool | Decide in P0 spike | PROPOSED | P0 |
-| ADR-012 | Platform-user authentication (dogfood auth service vs vetted external IdP) | Decide in P0 | PROPOSED | P0 |
-| ADR-013 | Event bus and queue choice confirmation | NATS JetStream + Postgres queues | PROPOSED | P0 |
-| ADR-014 | Secret manager and KMS | Cloud KMS + vault-class store | PROPOSED | P0 |
+| ADR-011 | Control-plane framework (Fastify/Hono/NestJS) and migration tool | Fastify | ACCEPTED | P0 |
+| ADR-012 | Platform-user authentication (dogfood auth service vs vetted external IdP) | IdP first, selective dogfood | ACCEPTED | P0 |
+| ADR-013 | Event bus and queue choice confirmation | NATS JetStream + Postgres queues | ACCEPTED | P0 |
+| ADR-014 | Secret manager and KMS | AWS KMS + vault-class store | ACCEPTED | P0 |
 | ADR-015 | Email/SMS provider adapters | Adapter interface + one provider each | PROPOSED | P1 |
-| ADR-016 | Observability stack | OTel + Prometheus-compatible + ClickHouse | PROPOSED | P0 |
+| ADR-016 | Observability stack | OTel + Prometheus-compatible + ClickHouse | ACCEPTED | P0 |
+
+> Note: ADR-008 ACCEPTED* = accepted in principle; counsel countersign still required before any copyleft reuse (permissive-only rule stays in force).
 
 ## 14. Deviations from plan (append; never delete)
 | Date | Task | Planned | Actual | Reason | ADR |
@@ -206,6 +208,7 @@ OpenTelemetry traces/metrics/logs in every service; structured JSON logs with re
 | 2026-10-13 | ADR-SPIKES | Drafted ADR-009/011/012 as PROPOSED (ADR-011 recommends Fastify per SRS §10.1; 009/012 record documented constraints, decisions left to human). No status changes; no building on PROPOSED ADRs. |
 | 2026-10-13 | ADR-SPIKES-2 | Drafted ADR-006/008/013/014/016 as PROPOSED (013: NATS+PG queues; 014: KMS envelope+Vault-class; 016: OTel+Prom+ClickHouse+Grafana; 006 defers to ADR-009; 008 needs counsel). UNCOMMITTED; none Accepted. |
 | 2026-10-13 | ADR-DECISIONS | Human: AWS eu-central-1 initial region; IdP-first platform auth (selective dogfood). Recorded in ADR-009/012 (+006/014 follow-ons), all still PROPOSED pending review-before-accept. |
+| 2026-10-13 | ADR-ACCEPT | All 8 drafted ADRs Accepted (008: in principle, counsel countersign outstanding). Unblocks P1-E01-T02 (AWS eu-central-1 IaC) and P1-E02 (Fastify control plane). |
 
 ## 16. Glossary
 Control plane, data plane, Tier S/D/E, RLS, JWKS, LSN, PITR, outbox, idempotency key, App Plan, Time Machine, Safety Score, MCP — see SRS Appendix D. Add any new term here when first used.

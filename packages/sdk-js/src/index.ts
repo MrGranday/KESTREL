@@ -6,12 +6,7 @@
  * privilege level. See `README.md` security notes before shipping keys.
  */
 
-export {
-  KNOWN_ERROR_CODES,
-  KestrelSdkError,
-  isRetryable,
-  parseErrorBody,
-} from "./errors.ts";
+export { KNOWN_ERROR_CODES, KestrelSdkError, isRetryable, parseErrorBody } from "./errors.ts";
 export type { KestrelError, KnownErrorCode } from "./errors.ts";
 export {
   API_KEY_HEADER,

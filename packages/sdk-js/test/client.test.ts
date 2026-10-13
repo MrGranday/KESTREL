@@ -19,50 +19,20 @@ let handler: (req: http.IncomingMessage, res: http.ServerResponse) => void = (_r
   res.end("{}");
 };
 
-let server: http.Server;
-let origin: string;
-
-before(async () => {
-  server = http.createServer((req, res) => {
-    seen = {
-      url: req.url ?? "",
-      apiKey: req.headers[API_KEY_HEADER] as string | undefined,
-      requestId: req.headers[REQUEST_ID_HEADER] as string | undefined,
-    };
-    handler(req, res);
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address() as AddressInfo;
-  origin = `http://127.0.0.1:${String(address.port)}`;
-});
-
-after(async () => {
-  await new Promise<void>((resolve, reject) =>
-    server.close((error) => (error === undefined ? resolve() : reject(error))),
-  );
-});
-
-function json(status: number, body: unknown): (typeof handler) {
-  return (_req, res) => {
-    res.writeHead(status, { "content-type": "application/json" });
-    res.end(JSON.stringify(body));
-  };
-}
-
-describe("sdk client config (fail closed)", () => {
-  it("fr_dx_002__invalid_config_matrix_rejected", () => {
+await describe("sdk client config (fail closed)", async () => {
+  await it("fr_dx_002__invalid_config_matrix_rejected", () => {
     const bad = [
       { baseUrl: "", apiKey: PUBLISHABLE },
       { baseUrl: "not-a-url", apiKey: PUBLISHABLE },
       { baseUrl: "http://example.com", apiKey: PUBLISHABLE }, // http only for loopback
       { baseUrl: "https://user:pass@example.com", apiKey: PUBLISHABLE },
       { baseUrl: "ftp://example.com", apiKey: PUBLISHABLE },
-      { baseUrl: origin, apiKey: "" },
-      { baseUrl: origin, apiKey: "bearer xyz" }, // unknown prefix
-      { baseUrl: origin, apiKey: PUBLISHABLE, timeoutMs: 0 },
-      { baseUrl: origin, apiKey: PUBLISHABLE, timeoutMs: 61_000 },
-      { baseUrl: origin, apiKey: PUBLISHABLE, maxBodyBytes: 0 },
-      { baseUrl: origin, apiKey: PUBLISHABLE, maxBodyBytes: 100_000_000 },
+      { baseUrl: "https://example.com", apiKey: "" },
+      { baseUrl: "https://example.com", apiKey: "bearer xyz" }, // unknown prefix
+      { baseUrl: "https://example.com", apiKey: PUBLISHABLE, timeoutMs: 0 },
+      { baseUrl: "https://example.com", apiKey: PUBLISHABLE, timeoutMs: 61_000 },
+      { baseUrl: "https://example.com", apiKey: PUBLISHABLE, maxBodyBytes: 0 },
+      { baseUrl: "https://example.com", apiKey: PUBLISHABLE, maxBodyBytes: 100_000_000 },
     ];
     for (const config of bad) {
       assert.throws(
@@ -74,8 +44,8 @@ describe("sdk client config (fail closed)", () => {
     }
   });
 
-  it("fr_api_003__rejects_origin_changing_and_dotdot_paths", async () => {
-    const client = KestrelClient.create({ baseUrl: origin, apiKey: PUBLISHABLE });
+  await it("fr_api_003__rejects_origin_changing_and_dotdot_paths", async () => {
+    const client = KestrelClient.create({ baseUrl: "https://example.com", apiKey: PUBLISHABLE });
     await assert.rejects(client.request("https://evil.example/x"), /client\.invalid_config/);
     await assert.rejects(client.request("no-leading-slash"), /client\.invalid_config/);
     await assert.rejects(client.request("/a/../b"), /client\.invalid_config/);
@@ -86,8 +56,41 @@ describe("sdk client config (fail closed)", () => {
   });
 });
 
-describe("sdk client requests", () => {
-  it("fr_api_003__sends_apikey_and_request_id_headers", async () => {
+await describe("sdk client requests", async () => {
+  let server: http.Server;
+  let origin: string;
+
+  before(async () => {
+    server = http.createServer((req, res) => {
+      // NOTE (reviewed): the two security/detect-object-injection warnings on
+      // the next lines are known-safe — keys are module constants
+      // (API_KEY_HEADER/REQUEST_ID_HEADER), and this is a test-only stub.
+      seen = {
+        url: req.url ?? "",
+        apiKey: req.headers[API_KEY_HEADER] as string | undefined,
+        requestId: req.headers[REQUEST_ID_HEADER] as string | undefined,
+      };
+      handler(req, res);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address() as AddressInfo;
+    origin = `http://127.0.0.1:${String(address.port)}`;
+  });
+
+  after(async () => {
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error === undefined ? resolve() : reject(error))),
+    );
+  });
+
+  const json = (status: number, body: unknown): typeof handler => {
+    return (_req, res) => {
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(body));
+    };
+  };
+
+  await it("fr_api_003__sends_apikey_and_request_id_headers", async () => {
     handler = json(200, { ok: true });
     const client = KestrelClient.create({ baseUrl: origin, apiKey: PUBLISHABLE });
     const { data, requestId } = await client.request("/v1/things");
@@ -97,7 +100,7 @@ describe("sdk client requests", () => {
     assert.equal(requestId, seen?.requestId);
   });
 
-  it("sec_sec_01__api_key_never_in_url_errors_or_logs", async () => {
+  await it("sec_sec_01__api_key_never_in_url_errors_or_logs", async () => {
     handler = json(500, {
       error: { code: "internal.error", message: "boom", request_id: "req_s", retryable: false },
     });
@@ -110,7 +113,7 @@ describe("sdk client requests", () => {
     });
   });
 
-  it("fr_api_003__server_error_shape_passes_through", async () => {
+  await it("fr_api_003__server_error_shape_passes_through", async () => {
     handler = json(403, {
       error: { code: "policy.denied", message: "Denied.", request_id: "req_srv", retryable: false },
     });
@@ -121,7 +124,7 @@ describe("sdk client requests", () => {
     });
   });
 
-  it("sec_code_07__malformed_json_fails_closed", async () => {
+  await it("sec_code_07__malformed_json_fails_closed", async () => {
     handler = (_req, res) => {
       res.writeHead(200, { "content-type": "application/json" });
       res.end("not json{{");
@@ -132,7 +135,7 @@ describe("sdk client requests", () => {
     });
   });
 
-  it("sec_code_07__oversized_response_rejected_before_read", async () => {
+  await it("sec_code_07__oversized_response_rejected_before_read", async () => {
     handler = (_req, res) => {
       res.writeHead(200, {
         "content-type": "application/json",
@@ -146,8 +149,8 @@ describe("sdk client requests", () => {
     });
   });
 
-  it("sec_code_07__timeout_reports_client_timeout", async () => {
-    handler = (_req, _res) => {
+  await it("sec_code_07__timeout_reports_client_timeout", async () => {
+    handler = () => {
       /* never responds */
     };
     const client = KestrelClient.create({ baseUrl: origin, apiKey: PUBLISHABLE, timeoutMs: 100 });
@@ -156,7 +159,7 @@ describe("sdk client requests", () => {
     });
   });
 
-  it("nfr_obs_001__request_ids_unique_per_call", async () => {
+  await it("nfr_obs_001__request_ids_unique_per_call", async () => {
     handler = json(200, {});
     const client = KestrelClient.create({ baseUrl: origin, apiKey: PUBLISHABLE });
     const first = await client.request("/a");
@@ -164,7 +167,7 @@ describe("sdk client requests", () => {
     assert.notEqual(first.requestId, second.requestId);
   });
 
-  it("fr_api_007__secret_key_detectable_for_docs_guardrails", () => {
+  await it("fr_api_007__secret_key_detectable_for_docs_guardrails", () => {
     assert.equal(isSecretKey(SECRET), true);
     assert.equal(isSecretKey(PUBLISHABLE), false);
     assert.match(newRequestId(), /^req_[0-9a-f]{26}$/);

@@ -133,7 +133,11 @@ function resolveConfig(config: ClientConfig): ResolvedConfig {
   return { baseUrl, apiKey: config.apiKey, timeoutMs, maxBodyBytes };
 }
 
-function buildUrl(base: URL, path: string, query: Readonly<Record<string, string>> | undefined): URL {
+function buildUrl(
+  base: URL,
+  path: string,
+  query: Readonly<Record<string, string>> | undefined,
+): URL {
   if (typeof path !== "string" || !path.startsWith("/") || path.includes("\\")) {
     throw invalidConfig("path must be an absolute path starting with '/'.");
   }
@@ -280,20 +284,22 @@ export class KestrelClient {
       });
     }
 
-    const text = await readCappedBody(response, this.config.maxBodyBytes).catch((error: unknown) => {
-      if (error instanceof KestrelSdkError) {
-        // Attach the real request ID to cap errors (thrown before it was known).
-        return Promise.reject(
-          new KestrelSdkError({
-            code: error.code,
-            message: error.message,
-            requestId,
-            retryable: false,
-          }),
-        );
-      }
-      throw error;
-    });
+    const text = await readCappedBody(response, this.config.maxBodyBytes).catch(
+      (error: unknown) => {
+        if (error instanceof KestrelSdkError) {
+          // Attach the real request ID to cap errors (thrown before it was known).
+          return Promise.reject(
+            new KestrelSdkError({
+              code: error.code,
+              message: error.message,
+              requestId,
+              retryable: false,
+            }),
+          );
+        }
+        throw error;
+      },
+    );
 
     let parsed: unknown = null;
     if (text.length > 0) {

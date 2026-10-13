@@ -10,6 +10,8 @@ Requires Node ≥ 24.19.0 (see root `.nvmrc`). Zero runtime dependencies (global
 npm install
 npm run typecheck   # tsc --noEmit (strict + noUncheckedIndexedAccess + exactOptionalPropertyTypes)
 npm test            # node --test (built-in runner, no test framework dep)
+npm run lint        # eslint: recommended + type-checked TS + security plugin (0 errors)
+npm run format:check # prettier check
 ```
 
 ## Config

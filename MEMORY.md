@@ -56,12 +56,20 @@ Entry format:
 > Fill only from lockfiles/registries. Format: `name — version — licence — verified-on — release-age-days — ADR/approval`
 - typescript — 5.9.3 — Apache-2.0 — 2026-10-13 — ~378d (released 2025-09-30) — dev-only for packages/sdk-js typecheck; no runtime footprint
 - @types/node — 24.19.0 — MIT — 2026-10-13 — ~18d (released 2026-09-25, matches .nvmrc 24.19.0) — dev-only types for packages/sdk-js
+- eslint — 10.11.0 — MIT — 2026-10-13 — 25d (released 2026-09-18; latest 10.12.0 was 11d, rejected) — dev-only lint for packages/sdk-js
+- @eslint/js — 10.0.1 — MIT — 2026-10-13 — ~8mo (released 2026-02-06) — dev-only core rules
+- typescript-eslint — 8.71.0 — MIT — 2026-10-13 — 15d (released 2026-09-28; 8.71.2 was 1d, rejected) — dev-only TS rules
+- globals — 17.12.0 — MIT — 2026-10-13 — 42d (released 2026-09-01; 17.13.0 was 12d, rejected) — dev-only env globals
+- prettier — 3.9.9 — MIT — 2026-10-13 — 20d (released 2026-09-23; 3.9.10 was 3d, rejected) — dev-only formatter
+- eslint-plugin-security — 4.1.0 — Apache-2.0 — 2026-10-13 — 16d (released 2026-09-27; 4.2.0 was 12d, rejected; line revived 2026 after 3.0.1/2024) — dev-only security rules
 
 ## 5. Lessons and gotchas
 - [2026-10-13] [GATES-FIX] TESTING.md §2 requires test names like `fr_db_003__...` (double underscore) but `cargo clippy -- -D warnings` denies `non_snake_case`. Fix: `#[allow(non_snake_case)]` on each `#[cfg(test)] mod tests` with traceability comment — preserves requirement IDs, keeps gate green. — Source: clippy output + fix verified
 - [2026-10-13] [GATES-FIX] `cargo fmt --all` reformatted long lines in common/error/ids/limits (no logic change). Always run `cargo fmt` before `make check` on Windows (same rustfmt 1.8.0). — Source: `cargo fmt --check` diff
 - [2026-10-13] [SDK] `Array.from(bytes, f).join()` defaults to comma separators — produced `req_8e,a1,…` IDs; tests caught it, fixed with `.join("")`. — Source: node --test failure output
 - [2026-10-13] [SDK] `new URL()` normalizes dot-segments, so `..` checks must run on the RAW path string before parsing, not on `url.pathname`. — Source: node --test failure output
+- [2026-10-13] [SDK-GATES] typescript-eslint `allowForKnownSafePromises` does NOT match node:test (describe/it return native Promise, not package-typed) — converted tests to `await describe/it` (async suites) instead; `before/after` return void per @types/node and must NOT be awaited (`await-thenable`). No rule was disabled. — Source: eslint output, @types/node 24.19.0
+- [2026-10-13] [SDK-GATES] 2 remaining `security/detect-object-injection` warnings are test-stub header reads with constant keys — reviewed known-safe, rule stays ON. Never disable a security rule to silence lint (AGENT.md §8). — Source: eslint output
 
 ## 6. Open questions / NEEDS-VERIFICATION
 | ID | Question | Blocks | Owner | Status |

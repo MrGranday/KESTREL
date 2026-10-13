@@ -61,7 +61,7 @@ export function parseErrorBody(value: unknown, fallbackRequestId: string): Kestr
   if (!isRecord(value)) return fallback;
   const envelope = value["error"];
   if (!isRecord(envelope)) return fallback;
-  const { code, message, request_id: requestId, retryable } = envelope as Record<string, unknown>;
+  const { code, message, request_id: requestId, retryable } = envelope;
   if (typeof code !== "string" || code.length === 0 || code.length > MAX_CODE_LENGTH) {
     return fallback;
   }

@@ -17,9 +17,9 @@ Entry format:
 `- [YYYY-MM-DD] [TASK-ID] <statement> — Source: <URL | command | file:line> — Confidence: verified|inferred`
 
 ## 1. Project snapshot (update when it changes)
-- Current phase: 0 (Discovery) — see `docs/phases/PHASE-0.md`
-- Last completed task: P1-E01-T01 (partial, committed 2011064) — next: P1-E01-T02 blocked on ADR-009/Q-003
-- Repo state: git initialised, `main` @ 2011064 (33 files); working tree clean; Cargo.lock tracked; target/node_modules/.env ignored (verified via check-ignore)
+- Current phase: 1 (Core MVP) — see `docs/phases/PHASE-1.md` (P1-E02-T01 IN-PROGRESS partial)
+- Last completed task: P1-E02-T01 partial (committed 40e52ab on `task/P1-E02-T01-control-plane-scaffold`, pushed) — next: merge reviews, then P1-E01-T02 IaC or P1-E02-T01 persistence
+- Repo state: remote `origin` = https://github.com/MrGranday/KESTREL.git; pushed: main (e736bef) + 3 task branches; tree clean; Cargo.lock tracked; target/node_modules/.env ignored
 - Primary languages: Rust, TypeScript, SQL (ADR-001 proposed)
 - Source documents: `docs/spec/SRS_v2.1.md` (requirements); `docs/phases/*` (plans)
 - [2026-10-13] Session note: `docs/phases/` is EMPTY and repo is NOT a git repo — no task ID could be selected per AGENT.md §0 step 5. Did minimal unblocking fix only (fmt + clippy allow). Next needs human: choose (a) create PHASE-0/1 plans, (b) git init + CI, or (c) next feature task ID.

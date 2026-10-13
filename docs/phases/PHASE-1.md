@@ -11,7 +11,7 @@ Done when: hello-world service deploys through pipeline with traces.
 | Task | Title | Requirements | Depends | Acceptance | Status |
 |---|---|---|---|---|---|
 | P1-E01-T01 | Repo + CI gates skeleton (Makefile, fmt/lint/typecheck/unit, security scan stubs) | §16.5 | — | `make check` green on CI; `make ci` runs | IN-PROGRESS (Makefile + `crates/common` + `crates/gateway` stub exist; fmt/clippy/check PASS 2026-10-13; `cargo test` blocked by missing link.exe; no git history; no CI workflow yet) |
-| P1-E01-T02 | IaC baseline + one K8s cluster + secrets + observability skeleton (OTel traces) | §14.1, NFR-OBS | P1-E01-T01 | Hello-world deploy with trace + `x-request-id` | PLANNED |
+| P1-E01-T02 | IaC baseline + one K8s cluster + secrets + observability skeleton (OTel traces) | §14.1, NFR-OBS | P1-E01-T01 | Hello-world deploy with trace + `x-request-id` | IN-PROGRESS (skeleton only: versions/variables/provider + README; UNVALIDATED — no tofu binary/AWS here; UNCOMMITTED) |
 | P1-E01-T03 | ADRs Accepted (P0-E03-T02 carry-over if open) | §9.5 | P0-E03-T02 | Human Accepted marks | PLANNED |
 
 ## E02 — Control plane + Tier S provisioning (weeks 5–7)
@@ -22,7 +22,7 @@ Done when: create project via API; DB reachable; keys issued.
 |---|---|---|---|---|---|
 | P1-E02-T01 | Control-plane API + schema (orgs, projects, keys metadata, audit) | FR-PL-001..008, FR-OP-001 | P1-E01-T02 | Lifecycle transitions audited + idempotent | IN-PROGRESS (partial: Fastify scaffold, health/openapi/orgs-validate, 7 tests green; auth + persistence deferred; UNCOMMITTED branch `task/P1-E02-T01-control-plane-scaffold`) |
 | P1-E02-T02 | Tier S provisioning (pre-warmed pool, per-project DB, `db/project-template/001_secure_defaults.sql` applied) | FR-DB-001, FR-PL-009, FR-SD-001 | P1-E02-T01 | Cross-tenant isolation test; p95 provision ≤ 60 s report | PLANNED (bootstrap SQL exists, operator wiring missing) |
-| P1-E02-T03 | Opaque prefixed keys (publishable/secret), `apikey` header, rotation grace | FR-API-013, FR-API-011, FR-PL-004 | P1-E02-T01 | Key-lifecycle + revocation tests | IN-PROGRESS (partial: `src/keys.ts` pure classification + role matrix + browser guard, 7 tests green; lifecycle/rotation/HTTP wiring deferred; UNCOMMITTED branch `task/P1-E02-T03-api-keys`) |
+| P1-E02-T03 | Opaque prefixed keys (publishable/secret), `apikey` header, rotation grace | FR-API-013, FR-API-011, FR-PL-004 | P1-E02-T01 | Key-lifecycle + revocation tests | IN-PROGRESS (partial: `src/keys.ts` classification + matrix + guard; `src/refs.ts`/`pagination.ts`/`key-lifecycle.ts` pure helpers (26 tests green); HTTP wiring + DB-backed lifecycle/rotation deferred; UNCOMMITTED branch `task/P1-E02-T03-lifecycle-helpers`) |
 
 ## E03 — Gateway + Data API + pooler (weeks 6–9)
 

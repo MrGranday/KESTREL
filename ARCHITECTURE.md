@@ -203,6 +203,7 @@ OpenTelemetry traces/metrics/logs in every service; structured JSON logs with re
 | 2026-10-13 | GITIGNORE+BASELINE | Expanded `.gitignore` (Rust/Node/env/logs/tofu/OS/IDE; lockfiles kept tracked; verified via `git check-ignore`); initial commit 2011064 on `main` (33 files, tree clean). |
 | 2026-10-13 | P1-E02-T01-PARTIAL | Fastify scaffold `services/control-plane` (health/openapi/orgs-validate; AJV strict overrides; 7 tests green; committed 40e52ab, pushed). Auth + persistence deferred. |
 | 2026-10-13 | P1-E02-T03-PARTIAL | `src/keys.ts` pure key classification + FR-API-014 matrix + browser guard (7 tests green, 0 runtime deps). Lifecycle/rotation/HTTP wiring deferred. UNCOMMITTED. |
+| 2026-10-13 | HELPERS+LIFECYCLE+IAC | `refs.ts`/`pagination.ts`/`key-lifecycle.ts` pure (26 tests green); `infra/tofu` skeleton (versions/variables/provider+README) UNVALIDATED — no tofu/AWS here, not for apply. UNCOMMITTED. |
 
 ## 16. Glossary
 Control plane, data plane, Tier S/D/E, RLS, JWKS, LSN, PITR, outbox, idempotency key, App Plan, Time Machine, Safety Score, MCP — see SRS Appendix D. Add any new term here when first used.

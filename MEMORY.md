@@ -53,11 +53,15 @@ Entry format:
 
 ## 4. Pinned versions and approved dependencies
 > Fill only from lockfiles/registries. Format: `name — version — licence — verified-on — release-age-days — ADR/approval`
-- (none yet)
+- fastify — 5.12.5 — MIT — 2026-10-13 — 27d (released 2026-09-16; 5.12.6 released today, rejected) — ADR-011 Accepted; runtime dep of services/control-plane
+- typescript — 5.9.3 — Apache-2.0 — 2026-10-13 — ~378d — dev-only typecheck (control-plane, sdk-js)
+- @types/node — 24.19.0 — MIT — 2026-10-13 — ~18d, matches .nvmrc — dev-only types
 
 ## 5. Lessons and gotchas
 - [2026-10-13] [GATES-FIX] TESTING.md §2 requires test names like `fr_db_003__...` (double underscore) but `cargo clippy -- -D warnings` denies `non_snake_case`. Fix: `#[allow(non_snake_case)]` on each `#[cfg(test)] mod tests` with traceability comment — preserves requirement IDs, keeps gate green. — Source: clippy output + fix verified
 - [2026-10-13] [GATES-FIX] `cargo fmt --all` reformatted long lines in common/error/ids/limits (no logic change). Always run `cargo fmt` before `make check` on Windows (same rustfmt 1.8.0). — Source: `cargo fmt --check` diff
+- [2026-10-13] [CONTROL-PLANE] Fastify v5 AJV defaults are NOT fail-closed: `removeAdditional:true` silently strips unknown fields (kills `additionalProperties:false` enforcement) and `coerceTypes:'array'` silently retypes scalars (`42`→`"42"`). Overridden in `src/app.ts` (`removeAdditional:false, coerceTypes:false`) — verified in installed `default-ajv-options.js`, tests prove rejection. Never trust framework validation defaults. — Source: node_modules/@fastify/ajv-compiler + node --test
+- [2026-10-13] [CONTROL-PLANE] Wire-shape bug caught by contract test: internal `requestId` serialized as `requestId` instead of SRS §11.4 `request_id`. Fixed in `errorBody()` mapper. Contract tests earn their keep. — Source: node --test failure output
 
 ## 6. Open questions / NEEDS-VERIFICATION
 | ID | Question | Blocks | Owner | Status |

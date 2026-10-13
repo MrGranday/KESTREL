@@ -1,0 +1,205 @@
+# ARCHITECTURE.md — Living Architecture Document
+
+> **Owner:** the AI developer updates this file as part of every task that changes reality. A human reviews changes.
+> **Rule:** this file describes what **is** (Status = IMPLEMENTED) and what is **intended** (Status = PLANNED). Never mark something IMPLEMENTED unless code, tests, and CI exist for it.
+> Last reviewed: <fill in by date at each update>
+
+## 0. How to update this file
+1. When you finish a task, change the **Status** of affected rows (PLANNED → IN-PROGRESS → IMPLEMENTED) and fill **Interface/Version** columns with facts you verified.
+2. If reality deviates from the plan, **do not hide it**: add a row in §14 (Deviations) and open an ADR.
+3. Add one line to §15 (Change log): date, task ID, summary.
+4. Keep diagrams as text (ASCII/Mermaid) so diffs are reviewable.
+5. Never paste secrets, real hostnames, or customer data here.
+
+Status legend: `PLANNED` · `IN-PROGRESS` · `IMPLEMENTED` · `DEPRECATED`
+
+---
+
+## 1. System purpose
+A Postgres-centred Backend-as-a-Service: relational database per project, auth, generated APIs, storage, realtime, functions, jobs, notifications, and tooling (Studio, CLI, SDKs), with spend caps, secure-by-default policies, undo (Time Machine), and Simple Mode for non-developers. Requirements: `docs/spec/SRS_v2.1.md`.
+
+## 2. Repository strategy (decision: **monorepo source, microservice runtime**)
+
+**Decision:** one Git repository (`kestrel/`) for all first-party code; services build and deploy independently; public mirrors for open-source SDKs/CLI are published from the monorepo.
+
+| Option | Verdict | Reason |
+|---|---|---|
+| Monorepo (one repo, many deployable services) | **Chosen** | Atomic cross-cutting changes (schema + API + SDK + docs + tests in one PR); shared contracts (`packages/schemas`); one CI policy; best context for AI agents; easiest security review and dependency governance. |
+| Micro-repos (one repo per service) | Rejected for now | Version skew, duplicated CI/security config, hard for AI to see contracts across services, slower refactors. |
+| Modular monolith (single deployable) | Rejected for data plane | Hot-path services need independent scaling and isolation; control plane may start as one service. |
+| Microservices at runtime | **Chosen** (bounded) | Independent scaling, blast-radius isolation, language fit (Rust vs TypeScript). Keep service count low; split only on evidence. |
+
+**When to split a repo:** (1) open-source mirror required (SDKs, CLI, local stack) — publish via subtree/mirror; (2) a separate licence boundary (commercial vs open core) — separate path ownership first, separate repo only if legally required; (3) an acquired/third-party component.
+
+**Build tooling:** Cargo workspace (Rust) + pnpm workspace (TypeScript) + Makefile as the single entry point (`make <target>`). Path-filtered CI (only build/test affected packages) with a full run on `main`.
+
+## 3. Repository layout (target; create only via the owning task)
+
+```
+kestrel/
+  AGENT.md  ARCHITECTURE.md  MEMORY.md  SECURITY.md  CODING_STANDARDS.md  DESIGN_SYSTEM.md  TESTING.md
+  Makefile
+  crates/                       # Rust workspace
+    common/                     # error types, config loader, telemetry, ids, redaction, limits
+    gateway/                    # edge-facing proxy: routing, keys, limits, caps, metering
+    data-api/                   # REST/RPC engine (or integration of reused component per ADR-002)
+    auth/                       # identity service
+    pooler/                     # connection pooling (later; PgBouncer-class first)
+    realtime/                   # Phase 3
+    storage/                    # Phase 3
+    functions-manager/          # Phase 3
+    policy-engine/              # linter + simulator + generated tests
+    metering/                   # aggregator + cap decisions
+    notifier/                   # notification delivery workers (see docs/NOTIFICATIONS.md)
+    operator/                   # reconciler for project resources
+    cli/                        # `kestrel` CLI (single static binary)
+    local-stack/                # `kestrel dev`
+  services/
+    control-plane/              # TypeScript: orgs, projects, keys, billing, audit, operations
+    ai-planner/                 # Phase 2: App Plan DSL, compiler, validators, evals
+  apps/
+    studio/                     # React + TypeScript dashboard
+    docs/                       # documentation site
+  packages/
+    schemas/                    # JSON Schema / OpenAPI / App Plan DSL (single source of truth for contracts)
+    sdk-js/                     # TypeScript SDK
+    sdk-*/                      # other SDKs (Phase 2–3), generated + hand-tuned
+    ui/                         # Studio design-system components
+    templates/                  # signed starter templates (Phase 2)
+    test-kit/                   # shared test helpers, fake providers, tenant fixtures
+  infra/
+    tofu/                       # OpenTofu modules (network, k8s, KMS, buckets)
+    helm/                       # Helm charts per service
+    gitops/                     # Argo CD / Flux manifests
+    observability/              # OTel collector, dashboards, alerts
+    runbooks/                   # operational runbooks
+  db/
+    control-plane/migrations/   # SQL migrations for control plane DB
+    project-template/           # bootstrap SQL applied to every project DB (roles, schemas, event triggers)
+  tests/
+    isolation/  contract/  e2e/  chaos/  load/  fuzz/  security/
+  docs/
+    spec/  phases/  adr/  NOTIFICATIONS.md
+```
+
+## 4. Service catalogue
+
+| Service | Language | Runs where | Owns (data) | Talks to | Status | Phase | Interface / version (fill when verified) |
+|---|---|---|---|---|---|---|---|
+| gateway | Rust | edge/data plane | none (cache only) | auth, data-api, storage, realtime, functions, metering bus | PLANNED | 1 | |
+| data-api | Rust (or reused component per ADR-002) | data plane | none | project Postgres via pooler | PLANNED | 1 | |
+| auth | Rust (or reused per ADR-002) | data plane | `auth` schema in each project DB | project Postgres, notifier | PLANNED | 1 | |
+| control-plane | TypeScript | control plane | control DB | operator, notifier, billing adapter, KMS | PLANNED | 1 | |
+| operator | Rust | control plane | none (desired/observed in control DB) | Kubernetes API, Postgres clusters, object store, DNS | PLANNED | 1 | |
+| metering | Rust | control/data plane | counters (cache) + analytics store | event bus, cap state to gateways | PLANNED | 1 | |
+| notifier | Rust | control plane | `notifications` schema (control DB) and per-project outbox | email/SMS/push adapters, event bus | PLANNED | 1 | |
+| policy-engine | Rust | library + service | none | project Postgres (branch) | PLANNED | 1 (linter) / 2 (simulator) | |
+| cli | Rust | developer machine | local config | control-plane API, local-stack | PLANNED | 1 | |
+| local-stack | Rust | developer machine | local data | embedded/containerised Postgres | PLANNED | 1 | |
+| studio | TypeScript/React | browser | none | control-plane API, project APIs | PLANNED | 1 | |
+| sdk-js | TypeScript | client | none | project APIs | PLANNED | 1 | |
+| storage | Rust | data plane | `storage` schema in project DB + object store | object store, project Postgres | PLANNED | 3 | |
+| realtime | Rust (or reused per ADR-007) | data plane | none | project Postgres (logical replication), event bus | PLANNED | 3 | |
+| functions-manager | Rust | data plane | function metadata (control DB) | isolate/microVM runtimes, secrets | PLANNED | 3 | |
+| ai-planner | TypeScript | control plane | plans (control DB) | AI provider gateway | PLANNED | 2 | |
+
+Shared infrastructure: Kubernetes, PostgreSQL clusters (project DBs), control-plane PostgreSQL, Valkey-compatible cache, NATS JetStream (event bus), S3-compatible object store, KMS + secrets manager, OpenTelemetry collector, ClickHouse (logs/traces), Prometheus-compatible metrics. (Each is an ADR before adoption; status tracked in §5.)
+
+## 5. Data stores
+
+| Store | Purpose | Tenancy | Backup | Status |
+|---|---|---|---|---|
+| Control DB (Postgres) | orgs, projects, keys metadata, operations, audit, billing, notifications | multi-tenant by `org_id`; row-level security enabled | PITR | PLANNED |
+| Project DB (Postgres, per project) | customer data, `auth`, `storage`, `jobs`, history schemas | one database per project (Tier S: shared cluster; Tier D: own instance) | WAL archive + base backups | PLANNED |
+| Cache (Valkey-compatible) | rate limits, counters, KV primitive, config cache | key-prefixed by project | none (rebuildable) | PLANNED |
+| Event bus (NATS JetStream) | usage events, change events, notifications | subject-scoped by project | stream retention | PLANNED |
+| Object store (S3-compatible) | storage objects, backups | key-prefix per project; separate backup bucket and credentials | versioning | PLANNED |
+| Analytics store (ClickHouse) | logs, traces, usage rollups | `project_id` column + row policy | retention policy | PLANNED |
+
+## 6. Trust zones and boundaries
+
+```
+ Internet (untrusted)
+   │ TLS 1.2+/1.3
+   ▼
+ [Edge/CDN/WAF]  ── Zone E (edge)
+   ▼
+ [Gateway]  ── Zone G: verifies keys/JWT, rate limits, caps; signs INTERNAL CONTEXT
+   ▼ mTLS + signed context
+ [Data-plane services: data-api, auth, storage, realtime, functions] ── Zone D
+   ▼ least-privilege DB roles via pooler
+ [Project Postgres] ── Zone P (tenant data; RLS is the last line)
+ ───────────────────────────────────────────────
+ [Control plane + operator + notifier + billing] ── Zone C (separate network, creds, DB)
+ [Customer functions/untrusted code] ── Zone U (sandboxed, egress-restricted, no access to Zone C)
+```
+Rules: no Zone U → Zone C path; no client → Zone D direct path; Zone C never reads customer rows (metadata only); every cross-zone call authenticated (mTLS) and authorised.
+
+## 7. Identity model
+- **Platform identities** (humans using Studio/CLI): organisations, memberships, roles (Owner, Admin, Developer, Editor, Viewer, Support, Billing, Approver). MFA required for privileged roles.
+- **Application end users** (customers of our customers): stored in each project's `auth` schema; never mixed with platform identities (FR-AU-005).
+- **API keys**: opaque, prefixed, non-JWT. Publishable → role `anon` (no user) or `authenticated` (valid user token). Secret → role `service_role` (RLS bypass **only** when no user token is present). Header: `apikey`. (SRS §19.2)
+- **Agent identities**: separate credentials, short-lived, scoped, read-only on production by default (FR-AG-002).
+- **Service identities**: workload identity + mTLS certificates; no shared static secrets between services.
+
+## 8. Request flow (authenticated data request)
+1. Client → edge → gateway (host → project ref).
+2. Gateway: size/header limits → verify key → verify user JWT (cached JWKS, algorithm allow-list) → rate limit → cap check → create trace/request ID → sign internal context (project, tier, role, request ID, limits).
+3. Data API: verify internal context signature → resolve role → parse request → plan one SQL statement → open transaction via pooler → `SET LOCAL ROLE`, `set_config('request.jwt.claims', …, true)`, statement timeout → execute → serialise (bounded) → meter → respond with `x-request-id`.
+4. Postgres enforces grants then RLS. Gateway/API failures fail closed.
+
+## 9. Conventions that are fixed (change only via ADR)
+- **Errors:** `{ "error": { "code", "message", "detail", "hint", "docs", "request_id", "retryable" } }`; codes stable and documented. Auth flows return uniform responses (no user enumeration).
+- **IDs:** UUID v7 (time-ordered) for new entities unless an ADR says otherwise; project public ref = 20-char lowercase alphanumeric.
+- **Time:** UTC, RFC 3339; stored as `timestamptz`.
+- **Versioning:** URL major version (`/v1`); additive changes only inside a major.
+- **Pagination:** keyset cursors; max page size per endpoint documented.
+- **Idempotency:** `Idempotency-Key` header on mutating control-plane and data endpoints that can cause harm if repeated.
+- **Tracing:** W3C Trace Context; `x-request-id` always returned.
+- **Config:** typed config structs validated at startup; secrets only via secret-manager interface; no config via ad-hoc env reads scattered in code.
+- **Money/usage units:** integers (cents / base units); never floats.
+- **Naming:** `snake_case` in SQL/JSON, `kebab-case` for crate/package names, `PascalCase` types.
+
+## 10. Environments
+`local` (developer machine, `kestrel dev`) · `ci` (ephemeral) · `preview` (per-PR, cost-capped, no production secrets) · `staging` (production-like, synthetic data only) · `production`. Secrets and data never cross environments. Staging uses synthetic data only.
+
+## 11. Deployment model
+Containers built reproducibly; images pinned by digest and signed; deployed via GitOps; staged rollout (canary by tenant cohort) with health-based abort; database migrations run as a separate gated step with a restore point; feature flags for incomplete features.
+
+## 12. Observability baseline
+OpenTelemetry traces/metrics/logs in every service; structured JSON logs with redaction; SLO dashboards per service; alerts tied to symptoms; audit log is separate from application logs and tamper-evident.
+
+## 13. ADR index (decisions to open; status tracked here)
+
+| ADR | Decision | Default recommendation | Status | Needed by |
+|---|---|---|---|---|
+| ADR-001 | Language policy: Rust + TypeScript + SQL | Accept | PROPOSED | P0 |
+| ADR-002 | Reuse vs rewrite per subsystem (PostgREST-class, auth, realtime, gateway) | Reuse in Phase 1 where licence/security pass | PROPOSED | P0 |
+| ADR-003 | Tier S isolation (database-per-project on shared cluster) | Accept | PROPOSED | P0 |
+| ADR-004 | Branching / scale-to-zero approach | Separate DB per branch; CoW for Tier D | PROPOSED | P1 |
+| ADR-005 | Function runtime tier 1 | V8 isolate runtime | PROPOSED | P2 |
+| ADR-006 | Object store provider | S3-compatible, low egress | PROPOSED | P0 |
+| ADR-007 | Realtime: reuse vs Rust | Benchmark gate | PROPOSED | P2 |
+| ADR-008 | Licence / open-core boundary | Legal review | PROPOSED | P0 |
+| ADR-009 | Cloud, region, BYO-cloud abstraction | One cloud, adapters | PROPOSED | P0 |
+| ADR-010 | Payments provider, PCI scope | Hosted checkout only | PROPOSED | P1 |
+| ADR-011 | Control-plane framework (Fastify/Hono/NestJS) and migration tool | Decide in P0 spike | PROPOSED | P0 |
+| ADR-012 | Platform-user authentication (dogfood auth service vs vetted external IdP) | Decide in P0 | PROPOSED | P0 |
+| ADR-013 | Event bus and queue choice confirmation | NATS JetStream + Postgres queues | PROPOSED | P0 |
+| ADR-014 | Secret manager and KMS | Cloud KMS + vault-class store | PROPOSED | P0 |
+| ADR-015 | Email/SMS provider adapters | Adapter interface + one provider each | PROPOSED | P1 |
+| ADR-016 | Observability stack | OTel + Prometheus-compatible + ClickHouse | PROPOSED | P0 |
+
+## 14. Deviations from plan (append; never delete)
+| Date | Task | Planned | Actual | Reason | ADR |
+|---|---|---|---|---|---|
+
+## 15. Change log (append; newest last)
+| Date | Task ID | Change summary |
+|---|---|---|
+| 2026-10-13 | GATES-FIX | fmt reformats + `#[allow(non_snake_case)]` on test mods (traceability per TESTING.md §2); gates now: fmt PASS, clippy PASS, check PASS, test BLOCKED (no link.exe). No interface change. |
+| 2026-10-13 | PHASE-PLAN | Created `docs/phases/PHASE-0.md` (E01–E04) + `docs/phases/PHASE-1.md` (E01–E08) from SRS §16; P1-E01-T01 IN-PROGRESS, P1-E03-T01 stub noted. Docs-only, no runtime change. |
+| 2026-10-13 | PHASE-PLAN-2 | Added PHASE-2/3/4 stubs (all PLANNED); `git init` (no commits); Cargo.lock untracked. P1-E01-T02 blocked on ADR-009/Q-003; P1-E02 blocked on ADR-011/012. |
+
+## 16. Glossary
+Control plane, data plane, Tier S/D/E, RLS, JWKS, LSN, PITR, outbox, idempotency key, App Plan, Time Machine, Safety Score, MCP — see SRS Appendix D. Add any new term here when first used.

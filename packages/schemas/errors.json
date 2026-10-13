@@ -1,0 +1,37 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Kestrel error registry",
+  "description": "Stable error codes (domain.reason) per CODING_STANDARDS.md §6 and SRS §11.4. Codes are stable and documented; never rename without a major API version.",
+  "codes": [
+    {
+      "code": "gateway.not_found",
+      "message": "Route not found.",
+      "retryable": false,
+      "docs": "https://docs.example.com/errors/gateway_not_found"
+    },
+    {
+      "code": "auth.invalid_credentials",
+      "message": "Invalid credentials.",
+      "retryable": false,
+      "docs": "https://docs.example.com/errors/auth_invalid_credentials"
+    },
+    {
+      "code": "policy.denied",
+      "message": "You don't have permission.",
+      "retryable": false,
+      "docs": "https://docs.example.com/errors/policy_denied"
+    },
+    {
+      "code": "quota.cap_reached",
+      "message": "Spend cap reached.",
+      "retryable": true,
+      "docs": "https://docs.example.com/errors/quota_cap_reached"
+    },
+    {
+      "code": "internal.error",
+      "message": "Internal error.",
+      "retryable": false,
+      "docs": "https://docs.example.com/errors/internal"
+    }
+  ]
+}

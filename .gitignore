@@ -1,0 +1,55 @@
+# --- Rust (keep Cargo.lock tracked per SEC-SC-01) ---
+target/
+*.rs.bk
+*.pdb
+
+# --- Node / TS (keep pnpm-lock.yaml tracked) ---
+node_modules/
+.pnpm-store/
+dist/
+build/
+.next/
+out/
+.turbo/
+.parcel-cache/
+coverage/
+.nyc_output/
+test-results/
+playwright-report/
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# --- Env / secrets-adjacent (never commit real env; keep .env.example tracked) ---
+.env
+.env.local
+.env.*.local
+!.env.example
+*.pem
+*.p12
+*.pfx
+*.kubeconfig
+kubeconfig*
+
+# --- Logs ---
+*.log
+logs/
+
+# --- OpenTofu / Terraform (keep *.lock.hcl tracked) ---
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+override.tf
+override.tf.json
+
+# --- OS / IDE ---
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+*.swp
+*~
+.history/

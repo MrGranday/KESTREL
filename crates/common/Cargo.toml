@@ -1,0 +1,8 @@
+[package]
+name = "kestrel-common"
+version = "0.1.0"
+edition = "2021"
+description = "Cross-cutting types: errors, ids, redaction, limits (no business logic)"
+license = "Apache-2.0"
+
+[dependencies]

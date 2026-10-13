@@ -1,0 +1,89 @@
+# PHASE-1 — Core MVP (weeks 4–16, single region)
+
+> Source: `docs/spec/SRS_v2.1.md` §16.3 (week-by-week), §6, §15.1.
+> Exit criteria: protected CRUD works locally + in one managed region; isolation suite passes; p95 budget met; first 20 design partners.
+> Rule (AGENT.md): do ONLY the listed task + its Depends. One task = one PR with tests.
+
+## E01 — Repo, CI, IaC baseline (weeks 4–5)
+
+Done when: hello-world service deploys through pipeline with traces.
+
+| Task | Title | Requirements | Depends | Acceptance | Status |
+|---|---|---|---|---|---|
+| P1-E01-T01 | Repo + CI gates skeleton (Makefile, fmt/lint/typecheck/unit, security scan stubs) | §16.5 | — | `make check` green on CI; `make ci` runs | IN-PROGRESS (Makefile + `crates/common` + `crates/gateway` stub exist; fmt/clippy/check PASS 2026-10-13; `cargo test` blocked by missing link.exe; no git history; no CI workflow yet) |
+| P1-E01-T02 | IaC baseline + one K8s cluster + secrets + observability skeleton (OTel traces) | §14.1, NFR-OBS | P1-E01-T01 | Hello-world deploy with trace + `x-request-id` | PLANNED |
+| P1-E01-T03 | ADRs Accepted (P0-E03-T02 carry-over if open) | §9.5 | P0-E03-T02 | Human Accepted marks | PLANNED |
+
+## E02 — Control plane + Tier S provisioning (weeks 5–7)
+
+Done when: create project via API; DB reachable; keys issued.
+
+| Task | Title | Requirements | Depends | Acceptance | Status |
+|---|---|---|---|---|---|
+| P1-E02-T01 | Control-plane API + schema (orgs, projects, keys metadata, audit) | FR-PL-001..008, FR-OP-001 | P1-E01-T02 | Lifecycle transitions audited + idempotent | PLANNED |
+| P1-E02-T02 | Tier S provisioning (pre-warmed pool, per-project DB, `db/project-template/001_secure_defaults.sql` applied) | FR-DB-001, FR-PL-009, FR-SD-001 | P1-E02-T01 | Cross-tenant isolation test; p95 provision ≤ 60 s report | PLANNED (bootstrap SQL exists, operator wiring missing) |
+| P1-E02-T03 | Opaque prefixed keys (publishable/secret), `apikey` header, rotation grace | FR-API-013, FR-API-011, FR-PL-004 | P1-E02-T01 | Key-lifecycle + revocation tests | PLANNED |
+
+## E03 — Gateway + Data API + pooler (weeks 6–9)
+
+Done when: REST CRUD under RLS with traces and meters.
+
+| Task | Title | Requirements | Depends | Acceptance | Status |
+|---|---|---|---|---|---|
+| P1-E03-T01 | Gateway: key verify, JWT verify (JWKS cache, alg allow-list), rate limits, caps check, signed internal context, `x-request-id` | FR-API-001/004/007, FR-API-014, ER-CP-010..014 | P1-E02-T03 | Direct-bypass tests fail closed; wrong-tenant rejected | PLANNED (stub serves `/health` + 404 only) |
+| P1-E03-T02 | Data API: one-statement planner, parameterised SQL only, allow-listed identifiers, `SET LOCAL ROLE`, statement timeout, bounded serialise | FR-API-002/003, FR-DB-002/003 | P1-E03-T01 | Schema-to-API + RLS allow/deny tests | PLANNED |
+| P1-E03-T03 | Pooler + request tracing (gateway→data-api→DB) | FR-DB-004, FR-OB-011 | P1-E03-T02 | Trace propagation test; connection-limit test | PLANNED |
+
+## E04 — Auth service (weeks 7–10)
+
+Done when: auth conformance + abuse tests pass.
+
+| Task | Title | Requirements | Depends | Acceptance | Status |
+|---|---|---|---|---|---|
+| P1-E04-T01 | Password + recovery (Argon2id, breached-check), sessions, refresh rotation + reuse revoke, JWKS (ES256/EdDSA) | FR-AU-001/002/007/010/011/012 | P1-E02-T02 | Expired/revoked/invalid rejected; replay revokes family | PLANNED |
+| P1-E04-T02 | Magic link/OTP + OAuth/OIDC (PKCE, state/nonce, exact redirect allow-list) + email adapter + fake inbox | FR-AU-003/009, FR-AU-020 | P1-E04-T01 | Provider conformance; rate-limit/brute-force sims | PLANNED |
+| P1-E04-T03 | Rate limits, lockout/backoff, CAPTCHA hook, audit log | FR-AU-006 | P1-E04-T01 | Abuse tests; uniform auth responses (no enumeration) | PLANNED |
+
+## E05 — CLI + local + migrations + linter (weeks 8–11)
+
+Done when: new developer reaches protected CRUD ≤ 15 min.
+
+| Task | Title | Requirements | Depends | Acceptance | Status |
+|---|---|---|---|---|---|
+| P1-E05-T01 | CLI single static binary (login, init, local dev, migration, typegen, deploy; JSON mode) + `kestrel dev` | FR-DX-001/003/009 | P1-E03-T02 | Cold-install test on 3 OSes | PLANNED |
+| P1-E05-T02 | Migrations (ordered, checksummed, lock-risk + rollback notes) + risk report v1 + drift diff | FR-DB-005/010, FR-DX-004 | P1-E05-T01 | Repeat-apply safe; drift fixtures detected | PLANNED |
+| P1-E05-T03 | Policy linter v1 (TO clause, FOR ALL, UPDATE-without-SELECT, null-unsafe uid, user_metadata, unwrapped helpers, leading-index) + pgTAP emit | FR-PS-009/010, FR-SD-002, FR-DB-011 | P1-E02-T02 | Lint corpus true/false positives | PLANNED |
+| P1-E05-T04 | TypeScript SDK (typed, structured errors) + generated types | FR-DX-002 | P1-E03-T02 | SDK contract tests | PLANNED |
+
+## E06 — Metering, caps, billing (weeks 9–13)
+
+Done when: cap-hit test throttles within overshoot bound.
+
+| Task | Title | Requirements | Depends | Acceptance | Status |
+|---|---|---|---|---|---|
+| P1-E06-T01 | Metering bus (gateway→bus→aggregator→enforcement) + per-project usage | FR-OP-003, ER-CP-010..014 | P1-E03-T01 | Meter reconciles within tolerance | PLANNED |
+| P1-E06-T02 | Hard spend caps + plan limits + quota headers (`429` + `Retry-After`) | ER-CP-010..014, FR-OP-004 | P1-E06-T01 | Cap-hit load test; 0 uncapped overage | PLANNED |
+| P1-E06-T03 | Billing integration (invoice/card sandbox) + usage UI | FR-OP-004/005 | P1-E06-T02 | Sandbox billing tests; dashboard matches metering | PLANNED |
+
+## E07 — Studio v1 (weeks 10–14)
+
+Done when: usability test passes.
+
+| Task | Title | Requirements | Depends | Acceptance | Status |
+|---|---|---|---|---|---|
+| P1-E07-T01 | Table editor + SQL editor (read-only default on prod, row-count guard) + API docs | §6.10, DESIGN_SYSTEM §4/6 | P1-E03-T02 | Keyboard/a11y checks; loading/empty/error/denied states | PLANNED |
+| P1-E07-T02 | Auth users + logs/traces + usage views + onboarding sandbox | FR-OP-001/002, FR-OB-010/011 | P1-E07-T01 | Trace clickable from failed request | PLANNED |
+
+## E08 — Launch gate (weeks 12–16)
+
+Done when: §15.1 checklist satisfied; private beta.
+
+| Task | Title | Requirements | Depends | Acceptance | Status |
+|---|---|---|---|---|---|
+| P1-E08-T01 | Tenant-isolation suite (`tests/isolation`: every endpoint/table/key × wrong tenant × anon × expired) | §13.2, §15 | P1-E03..E06 | Zero known failures (blocking) | PLANNED (dirs exist, empty) |
+| P1-E08-T02 | Load (p95 budgets §12.2) + backup/PITR + restore drill + export | §12.2, FR-DB-008, FR-OP-006 | P1-E02-T02 | RTO/RPO measured; round-trip export passes | PLANNED |
+| P1-E08-T03 | Security review + status page + docs + private beta (20 design partners) | §15.1, §13.2 | P1-E08-T01/T02 | Pen-test scheduled; §15.1 boxes ticked | PLANNED |
+
+## Deferred to Phase 2/3 (do NOT build in Phase 1)
+
+Branches (FR-BR-*), Time Machine (FR-TM-*), hibernation (FR-HB-*), Simple Mode (FR-SM-*), MCP/agents (FR-AG-*), storage/realtime/functions/jobs/search/payments — see SRS §16.1 rows 2–3.

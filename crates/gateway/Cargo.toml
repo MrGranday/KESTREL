@@ -1,0 +1,13 @@
+[package]
+name = "kestrel-gateway"
+version = "0.1.0"
+edition = "2021"
+description = "Edge-facing proxy stub (P1-E01-T01): health + request-id only, no auth yet"
+license = "Apache-2.0"
+
+[[bin]]
+name = "kestrel-gateway"
+path = "src/main.rs"
+
+[dependencies]
+kestrel-common = { path = "../common" }

@@ -17,9 +17,9 @@ Entry format:
 `- [YYYY-MM-DD] [TASK-ID] <statement> — Source: <URL | command | file:line> — Confidence: verified|inferred`
 
 ## 1. Project snapshot (update when it changes)
-- Current phase: 0 (Discovery) — see `docs/phases/PHASE-0.md`
-- Last completed task: ADR acceptance (UNCOMMITTED on `task/P0-E03-T03-adr-spikes`) — next: P1-E01-T02 IaC (AWS eu-central-1) or P1-E02-T01 Fastify scaffold, on your go
-- Repo state: git initialised, `main` @ e736bef; working tree clean; Cargo.lock tracked; target/node_modules/.env ignored (verified via check-ignore)
+- Current phase: 1 (Core MVP) — see `docs/phases/PHASE-1.md`
+- Last completed task: merge of both task stacks into main (this merge) — next: read CI result, human merge review
+- Repo state: remote `origin` = https://github.com/MrGranday/KESTREL.git; Cargo.lock tracked; target/node_modules/.env ignored
 - Primary languages: Rust, TypeScript, SQL (ADR-001 proposed)
 - Source documents: `docs/spec/SRS_v2.1.md` (requirements); `docs/phases/*` (plans)
 - [2026-10-13] Session note: `docs/phases/` is EMPTY and repo is NOT a git repo — no task ID could be selected per AGENT.md §0 step 5. Did minimal unblocking fix only (fmt + clippy allow). Next needs human: choose (a) create PHASE-0/1 plans, (b) git init + CI, or (c) next feature task ID.
@@ -58,9 +58,10 @@ Entry format:
 
 ## 4. Pinned versions and approved dependencies
 > Fill only from lockfiles/registries. Format: `name — version — licence — verified-on — release-age-days — ADR/approval`
-- typescript — 5.9.3 — Apache-2.0 — 2026-10-13 — ~378d (released 2025-09-30) — dev-only for packages/sdk-js typecheck; no runtime footprint
-- @types/node — 24.19.0 — MIT — 2026-10-13 — ~18d (released 2026-09-25, matches .nvmrc 24.19.0) — dev-only types for packages/sdk-js
-- eslint — 10.11.0 — MIT — 2026-10-13 — 25d (released 2026-09-18; latest 10.12.0 was 11d, rejected) — dev-only lint for packages/sdk-js
+- fastify — 5.12.5 — MIT — 2026-10-13 — 27d (released 2026-09-16; 5.12.6 released that day, rejected) — ADR-011 Accepted; runtime dep of services/control-plane
+- typescript — 5.9.3 — Apache-2.0 — 2026-10-13 — ~378d (released 2025-09-30) — dev-only typecheck (control-plane, sdk-js); no runtime footprint
+- @types/node — 24.19.0 — MIT — 2026-10-13 — ~18d (released 2026-09-25, matches .nvmrc 24.19.0) — dev-only types
+- eslint — 10.11.0 — MIT — 2026-10-13 — 25d (released 2026-09-18; latest 10.12.0 was 11d, rejected) — dev-only lint (sdk-js, control-plane)
 - @eslint/js — 10.0.1 — MIT — 2026-10-13 — ~8mo (released 2026-02-06) — dev-only core rules
 - typescript-eslint — 8.71.0 — MIT — 2026-10-13 — 15d (released 2026-09-28; 8.71.2 was 1d, rejected) — dev-only TS rules
 - globals — 17.12.0 — MIT — 2026-10-13 — 42d (released 2026-09-01; 17.13.0 was 12d, rejected) — dev-only env globals
@@ -74,6 +75,8 @@ Entry format:
 - [2026-10-13] [SDK] `new URL()` normalizes dot-segments, so `..` checks must run on the RAW path string before parsing, not on `url.pathname`. — Source: node --test failure output
 - [2026-10-13] [SDK-GATES] typescript-eslint `allowForKnownSafePromises` does NOT match node:test (describe/it return native Promise, not package-typed) — converted tests to `await describe/it` (async suites) instead; `before/after` return void per @types/node and must NOT be awaited (`await-thenable`). No rule was disabled. — Source: eslint output, @types/node 24.19.0
 - [2026-10-13] [SDK-GATES] 2 remaining `security/detect-object-injection` warnings are test-stub header reads with constant keys — reviewed known-safe, rule stays ON. Never disable a security rule to silence lint (AGENT.md §8). — Source: eslint output
+- [2026-10-13] [CONTROL-PLANE] Fastify v5 AJV defaults are NOT fail-closed: `removeAdditional:true` silently strips unknown fields (kills `additionalProperties:false` enforcement) and `coerceTypes:'array'` silently retypes scalars (`42`→`"42"`). Overridden in `src/app.ts` (`removeAdditional:false, coerceTypes:false`) — verified in installed `default-ajv-options.js`, tests prove rejection. Never trust framework validation defaults. — Source: node_modules/@fastify/ajv-compiler + node --test
+- [2026-10-13] [CONTROL-PLANE] Wire-shape bug caught by contract test: internal `requestId` serialized as `requestId` instead of SRS §11.4 `request_id`. Fixed in `errorBody()` mapper. Contract tests earn their keep. — Source: node --test failure output
 
 ## 6. Open questions / NEEDS-VERIFICATION
 | ID | Question | Blocks | Owner | Status |

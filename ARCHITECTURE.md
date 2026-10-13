@@ -203,12 +203,16 @@ OpenTelemetry traces/metrics/logs in every service; structured JSON logs with re
 | 2026-10-13 | PHASE-PLAN | Created `docs/phases/PHASE-0.md` (E01–E04) + `docs/phases/PHASE-1.md` (E01–E08) from SRS §16; P1-E01-T01 IN-PROGRESS, P1-E03-T01 stub noted. Docs-only, no runtime change. |
 | 2026-10-13 | PHASE-PLAN-2 | Added PHASE-2/3/4 stubs (all PLANNED); `git init` (no commits); Cargo.lock untracked. P1-E01-T02 blocked on ADR-009/Q-003; P1-E02 blocked on ADR-011/012. |
 | 2026-10-13 | GITIGNORE+BASELINE | Expanded `.gitignore` (Rust/Node/env/logs/tofu/OS/IDE; lockfiles kept tracked; verified via `git check-ignore`); initial commit 2011064 on `main` (33 files, tree clean). |
-| 2026-10-13 | P1-E05-T04-PARTIAL | `packages/sdk-js` scaffold (errors.ts, client.ts, index.ts; node:test 15/15 green; tsc strict green; 0 runtime deps). Typed resources deferred to P1-E03-T02. UNCOMMITTED branch `task/P1-E05-T04-sdk-scaffold`. |
-| 2026-10-13 | SDK-GATES | TS quality gates for sdk-js: eslint (recommended+type-checked+security, 0 errors) + prettier (clean); 8 devDeps pinned ≥14d per AGENT §6. Committed 23e0814 on `task/P1-E05-T04-sdk-scaffold` (merge needs human review). |
-| 2026-10-13 | ADR-SPIKES | Drafted ADR-009/011/012 as PROPOSED (ADR-011 recommends Fastify per SRS §10.1; 009/012 record documented constraints, decisions left to human). No status changes; no building on PROPOSED ADRs. |
-| 2026-10-13 | ADR-SPIKES-2 | Drafted ADR-006/008/013/014/016 as PROPOSED (013: NATS+PG queues; 014: KMS envelope+Vault-class; 016: OTel+Prom+ClickHouse+Grafana; 006 defers to ADR-009; 008 needs counsel). UNCOMMITTED; none Accepted. |
-| 2026-10-13 | ADR-DECISIONS | Human: AWS eu-central-1 initial region; IdP-first platform auth (selective dogfood). Recorded in ADR-009/012 (+006/014 follow-ons), all still PROPOSED pending review-before-accept. |
-| 2026-10-13 | ADR-ACCEPT | All 8 drafted ADRs Accepted (008: in principle, counsel countersign outstanding). Unblocks P1-E01-T02 (AWS eu-central-1 IaC) and P1-E02 (Fastify control plane). |
+| 2026-10-13 | P1-E05-T04-PARTIAL | `packages/sdk-js` scaffold (errors.ts, client.ts, index.ts; node:test 15/15 green; tsc strict green; 0 runtime deps). Typed resources deferred to P1-E03-T02. Merged to main. |
+| 2026-10-13 | SDK-GATES | TS quality gates for sdk-js: eslint (recommended+type-checked+security, 0 errors) + prettier (clean); 8 devDeps pinned ≥14d per AGENT §6. Merged to main. |
+| 2026-10-13 | ADR-SPIKES | Drafted ADR-009/011/012 as PROPOSED (ADR-011 recommends Fastify per SRS §10.1; 009/012 record documented constraints, decisions left to human). No building on PROPOSED ADRs. |
+| 2026-10-13 | ADR-SPIKES-2 | Drafted ADR-006/008/013/014/016 as PROPOSED (013: NATS+PG queues; 014: KMS envelope+Vault-class; 016: OTel+Prom+ClickHouse+Grafana; 006 defers to ADR-009; 008 needs counsel). |
+| 2026-10-13 | ADR-DECISIONS | Human: AWS eu-central-1 initial region; IdP-first platform auth (selective dogfood). Recorded in ADR-009/012 (+006/014 follow-ons). |
+| 2026-10-13 | ADR-ACCEPT | All 8 drafted ADRs Accepted (008: in principle, counsel countersign outstanding). Unblocked P1-E01-T02 (AWS eu-central-1 IaC) and P1-E02 (Fastify control plane). |
+| 2026-10-13 | P1-E02-T01-PARTIAL | Fastify scaffold `services/control-plane` (health/openapi/orgs-validate; AJV strict overrides; 7 tests green). Auth + persistence deferred. Merged to main. |
+| 2026-10-13 | P1-E02-T03-PARTIAL | `src/keys.ts` pure key classification + FR-API-014 matrix + browser guard (7 tests green, 0 runtime deps). Lifecycle/rotation/HTTP wiring deferred. Merged to main. |
+| 2026-10-13 | HELPERS+LIFECYCLE+IAC | `refs.ts`/`pagination.ts`/`key-lifecycle.ts` pure (26 tests green); `infra/tofu` skeleton (versions/variables/provider+README) UNVALIDATED — no tofu/AWS here, not for apply. Merged to main. |
+| 2026-10-13 | CI-WORKFLOW | `.github/workflows/ci.yml` (SHA-pinned checkout/setup-node/rust-toolchain, least-privilege, rust+node gates). UNVALIDATED locally (no YAML runner here); first GitHub Actions run decides. Merged to main. |
 
 ## 16. Glossary
 Control plane, data plane, Tier S/D/E, RLS, JWKS, LSN, PITR, outbox, idempotency key, App Plan, Time Machine, Safety Score, MCP — see SRS Appendix D. Add any new term here when first used.

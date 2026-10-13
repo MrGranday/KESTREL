@@ -1,0 +1,23 @@
+/**
+ * `@kestrel/sdk-js` — public surface (P1-E05-T04 partial).
+ *
+ * Only validated types and explicit helpers are exported. The API key type
+ * stays `string` (keys are opaque); use {@link isSecretKey} to branch on
+ * privilege level. See `README.md` security notes before shipping keys.
+ */
+
+export { KNOWN_ERROR_CODES, KestrelSdkError, isRetryable, parseErrorBody } from "./errors.ts";
+export type { KestrelError, KnownErrorCode } from "./errors.ts";
+export {
+  API_KEY_HEADER,
+  DEFAULT_MAX_BODY_BYTES,
+  DEFAULT_TIMEOUT_MS,
+  KestrelClient,
+  MAX_BODY_CAP_BYTES,
+  MAX_TIMEOUT_MS,
+  REQUEST_ID_HEADER,
+  createClient,
+  isSecretKey,
+  newRequestId,
+} from "./client.ts";
+export type { ClientConfig, HttpMethod, RequestOptions, SdkResponse } from "./client.ts";

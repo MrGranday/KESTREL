@@ -32,6 +32,30 @@
       "message": "Internal error.",
       "retryable": false,
       "docs": "https://docs.example.com/errors/internal"
+    },
+    {
+      "code": "client.invalid_config",
+      "message": "Invalid client configuration or request.",
+      "retryable": false,
+      "docs": "https://docs.example.com/errors/client_invalid_config"
+    },
+    {
+      "code": "client.timeout",
+      "message": "Request timed out.",
+      "retryable": false,
+      "docs": "https://docs.example.com/errors/client_timeout"
+    },
+    {
+      "code": "client.network",
+      "message": "Network error reaching the server.",
+      "retryable": false,
+      "docs": "https://docs.example.com/errors/client_network"
+    },
+    {
+      "code": "client.bad_response",
+      "message": "Unexpected response from the server.",
+      "retryable": false,
+      "docs": "https://docs.example.com/errors/client_bad_response"
     }
   ]
 }

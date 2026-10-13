@@ -10,7 +10,7 @@ Done when: hello-world service deploys through pipeline with traces.
 
 | Task | Title | Requirements | Depends | Acceptance | Status |
 |---|---|---|---|---|---|
-| P1-E01-T01 | Repo + CI gates skeleton (Makefile, fmt/lint/typecheck/unit, security scan stubs) | §16.5 | — | `make check` green on CI; `make ci` runs | IN-PROGRESS (Makefile + `crates/common` + `crates/gateway` stub exist; fmt/clippy/check PASS 2026-10-13; `cargo test` blocked by missing link.exe; no git history; no CI workflow yet) |
+| P1-E01-T01 | Repo + CI gates skeleton (Makefile, fmt/lint/typecheck/unit, security scan stubs) | §16.5 | — | `make check` green on CI; `make ci` runs | IN-PROGRESS (Rust: fmt/clippy/check PASS, test blocked by link.exe; TS sdk-js: tsc/eslint/prettier/test green 2026-10-13; committed through 46d071e; no CI workflow yet) |
 | P1-E01-T02 | IaC baseline + one K8s cluster + secrets + observability skeleton (OTel traces) | §14.1, NFR-OBS | P1-E01-T01 | Hello-world deploy with trace + `x-request-id` | PLANNED |
 | P1-E01-T03 | ADRs Accepted (P0-E03-T02 carry-over if open) | §9.5 | P0-E03-T02 | Human Accepted marks | PLANNED |
 
@@ -53,7 +53,7 @@ Done when: new developer reaches protected CRUD ≤ 15 min.
 | P1-E05-T01 | CLI single static binary (login, init, local dev, migration, typegen, deploy; JSON mode) + `kestrel dev` | FR-DX-001/003/009 | P1-E03-T02 | Cold-install test on 3 OSes | PLANNED |
 | P1-E05-T02 | Migrations (ordered, checksummed, lock-risk + rollback notes) + risk report v1 + drift diff | FR-DB-005/010, FR-DX-004 | P1-E05-T01 | Repeat-apply safe; drift fixtures detected | PLANNED |
 | P1-E05-T03 | Policy linter v1 (TO clause, FOR ALL, UPDATE-without-SELECT, null-unsafe uid, user_metadata, unwrapped helpers, leading-index) + pgTAP emit | FR-PS-009/010, FR-SD-002, FR-DB-011 | P1-E02-T02 | Lint corpus true/false positives | PLANNED |
-| P1-E05-T04 | TypeScript SDK (typed, structured errors) + generated types | FR-DX-002 | P1-E03-T02 | SDK contract tests | PLANNED |
+| P1-E05-T04 | TypeScript SDK (typed, structured errors) + generated types | FR-DX-002 | P1-E03-T02 | SDK contract tests | IN-PROGRESS (partial 2026-10-13: `packages/sdk-js` errors + core client, 15 tests green; typed resources deferred to P1-E03-T02) |
 
 ## E06 — Metering, caps, billing (weeks 9–13)
 

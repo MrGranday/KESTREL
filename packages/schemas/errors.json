@@ -10,6 +10,12 @@
       "docs": "https://docs.example.com/errors/gateway_not_found"
     },
     {
+      "code": "gateway.invalid_key",
+      "message": "Invalid request.",
+      "retryable": false,
+      "docs": "https://docs.example.com/errors/gateway_invalid_key"
+    },
+    {
       "code": "auth.invalid_credentials",
       "message": "Invalid credentials.",
       "retryable": false,

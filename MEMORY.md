@@ -1,4 +1,4 @@
-# MEMORY.md — Project Memory (read at every session start, update at every task end)
+﻿﻿# MEMORY.md — Project Memory (read at every session start, update at every task end)
 
 > Purpose: give the AI developer reliable, durable context across sessions so it does not re-guess, re-invent, or contradict earlier decisions.
 > Rule: write only **facts you verified** (with source + date), **decisions** (with reason), **gotchas**, and **open questions**. Never write guesses as facts.
@@ -87,6 +87,10 @@ Entry format:
 - [2026-10-13] [CONTROL-PLANE] Query strings arrive as text and strict coercion is off, so schemas stay string-typed while handlers parse via clampPageSize/decodeCursor (unknown query keys still rejected by schema). — Source: src/app.ts + node --test
 - [2026-10-13] [STUDIO] eslint-plugin-react-hooks v7 moved the flat config to `configs.flat.recommended` (`configs["flat/recommended"]` is undefined) and flags sync setState-in-effect (fixed via useState initializers) + `any` from import.meta.env (fixed with unknown narrowing). — Source: eslint output
 - [2026-10-13] [LINTER] `security/detect-unsafe-regex` caught two real ReDoS shapes (`\s*=\s*` around a call; nested `(or\s+replace\s+)?` group) — fixed with an explicit linear scan + flat alternatives, not disables. Remaining index warnings are bounded numerics with an in-code disposition note. — Source: eslint output + node --test
+- [2026-10-13] [RUST] In binary crates every unused `pub` item fails `-D warnings` (dead_code), so shared logic belongs in the `kestrel-common` LIB (pub API exempt) - key classification moved from gateway to common for this reason, not taste. Rust tests still cannot execute locally (no link.exe); `cargo check/clippy` prove compilation only - execution happens on CI. - Source: clippy output
+
+- [2026-10-13] [CI] First green Actions run on `task/P1-E03-T01-gateway-keys`: rust fmt/clippy/check/test + node control-plane gates all pass on windows-latest (relayed, not directly observed). Rust tests are now executable via CI - the local linker gap is closed by pushing. - Source: human-relayed CI result 2026-10-13 - Confidence: reported
+
 
 ## 6. Open questions / NEEDS-VERIFICATION
 | ID | Question | Blocks | Owner | Status |

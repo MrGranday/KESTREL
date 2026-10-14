@@ -1,8 +1,10 @@
 #![forbid(unsafe_code)]
-//! Gateway stub — P1-E01-T01 (SRS §16.3 weeks 4–5).
-//! Only serves `/health` with `x-request-id`. No routing, no auth, no proxying
-//! yet — those arrive in P1-E02+. Fail-closed: unknown routes → 404 structured
-//! error (SRS §11.4). Std-only HTTP (no new deps, SEC-SC-01).
+//! Gateway stub — P1-E01-T01 (SRS §16.3 weeks 4–5), key checks P1-E03-T01.
+//! Serves `/health` with `x-request-id`. Unknown routes → 404 structured
+//! error (SRS §11.4); a present-but-malformed `apikey` header → 400
+//! `gateway.invalid_key` (FR-API-013, fail closed). No proxying, no JWT,
+//! no rate limits yet — those arrive in P1-E02+. Std-only HTTP (no new
+//! deps, SEC-SC-01).
 
 use kestrel_common::error::KestrelError;
 use kestrel_common::telemetry::{new_request_id, REQUEST_ID_HEADER};
@@ -15,6 +17,44 @@ fn health_body(request_id: &str) -> String {
 
 fn not_found_body(request_id: &str) -> String {
     KestrelError::new("gateway.not_found", "Route not found.", request_id, false).to_json_body()
+}
+
+fn invalid_key_body(request_id: &str) -> String {
+    KestrelError::new("gateway.invalid_key", "Invalid request.", request_id, false).to_json_body()
+}
+
+/// Extract the first header value for `name` (case-insensitive) from a raw
+/// HTTP request. Stops at the blank line; trims whitespace. Pure: fully
+/// unit-testable without sockets.
+fn header_value<'a>(request: &'a str, name: &str) -> Option<&'a str> {
+    for line in request.lines().skip(1) {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if line.is_empty() {
+            break;
+        }
+        if let Some((key, value)) = line.split_once(':') {
+            if key.trim().eq_ignore_ascii_case(name) {
+                return Some(value.trim());
+            }
+        }
+    }
+    None
+}
+
+/// Decide status + body for a request. Health is public; unknown routes
+/// stay 404; a present-but-malformed key fails closed with 400 (the key
+/// itself is never echoed). Pure: fully unit-testable without sockets.
+fn respond(path: &str, api_key: Option<&str>, request_id: &str) -> (&'static str, String) {
+    if path == "/health" || path == "/healthz" {
+        return ("200 OK", health_body(request_id));
+    }
+    match api_key {
+        Some(key) => match kestrel_common::keys::parse_api_key(key) {
+            Ok(_) => ("404 Not Found", not_found_body(request_id)),
+            Err(_) => ("400 Bad Request", invalid_key_body(request_id)),
+        },
+        None => ("404 Not Found", not_found_body(request_id)),
+    }
 }
 
 fn main() {
@@ -35,11 +75,8 @@ fn main() {
             .and_then(|l| l.split_whitespace().nth(1))
             .unwrap_or("/");
         let request_id = new_request_id();
-        let (status, body) = if path == "/health" || path == "/healthz" {
-            ("200 OK", health_body(&request_id))
-        } else {
-            ("404 Not Found", not_found_body(&request_id))
-        };
+        let api_key = header_value(&req, "apikey");
+        let (status, body) = respond(path, api_key, &request_id);
         let resp = format!(
             "HTTP/1.1 {status}\r\ncontent-type: application/json\r\n{REQUEST_ID_HEADER}: {request_id}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
             body.len()
@@ -64,5 +101,38 @@ mod tests {
         let b = not_found_body("req_x");
         assert!(b.contains("gateway.not_found"), "{b}");
         assert!(b.contains("req_x"), "{b}");
+    }
+
+    #[test]
+    fn fr_api_013__header_extraction_is_case_insensitive_and_trimmed() {
+        let raw = "GET /x HTTP/1.1\r\nHost: h\r\nAPIKEY: sb_secret_a1\r\nX-O: v: w\r\n\r\n";
+        assert_eq!(header_value(raw, "apikey"), Some("sb_secret_a1"));
+        assert_eq!(header_value(raw, "APIKEY"), Some("sb_secret_a1"));
+        assert_eq!(header_value(raw, "x-o"), Some("v: w"));
+        assert_eq!(header_value(raw, "missing"), None);
+        // Stops at the blank line: body text is never parsed as headers.
+        let with_body = "GET /x HTTP/1.1\r\nHost: h\r\n\r\napikey: sb_secret_smuggled";
+        assert_eq!(header_value(with_body, "apikey"), None);
+    }
+
+    #[test]
+    fn fr_api_013__respond_matrix_health_404_malformed_key() {
+        let (status, body) = respond("/health", None, "req_1");
+        assert_eq!(status, "200 OK");
+        assert!(body.contains("req_1"), "{body}");
+
+        let (status, body) = respond("/v1/nope", None, "req_2");
+        assert_eq!(status, "404 Not Found");
+        assert!(body.contains("gateway.not_found"), "{body}");
+
+        let (status, body) = respond("/v1/nope", Some("sb_publishable_ok123"), "req_3");
+        assert_eq!(status, "404 Not Found");
+        assert!(body.contains("gateway.not_found"), "{body}");
+
+        let (status, body) = respond("/v1/nope", Some("bearer junk"), "req_4");
+        assert_eq!(status, "400 Bad Request");
+        assert!(body.contains("gateway.invalid_key"), "{body}");
+        assert!(body.contains("req_4"), "{body}");
+        assert!(!body.contains("bearer junk"), "{body}");
     }
 }

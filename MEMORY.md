@@ -18,7 +18,7 @@ Entry format:
 
 ## 1. Project snapshot (update when it changes)
 - Current phase: 1 (Core MVP) â€” see `docs/phases/PHASE-1.md`
-- Last completed task: CRLF fix (committed on `task/P1-E01-T01-crlf-fix`, pushed) — next: read CI result; local lint passes (exit 0), needs CI log if still red
+- Last completed task: gateway keys in kestrel-common + 400 wiring (compile-verified only, tests NOT executed locally — pending CI; UNCOMMITTED on `task/P1-E03-T01-gateway-keys`) — next: commit on approval, then read CI test result
 - Repo state: remote `origin` = https://github.com/MrGranday/KESTREL.git; Cargo.lock tracked; target/node_modules/.env ignored
 - Primary languages: Rust, TypeScript, SQL (ADR-001 proposed)
 - Source documents: `docs/spec/SRS_v2.1.md` (requirements); `docs/phases/*` (plans)
@@ -77,6 +77,8 @@ Entry format:
 - [2026-10-13] [SDK-GATES] 2 remaining `security/detect-object-injection` warnings are test-stub header reads with constant keys â€” reviewed known-safe, rule stays ON. Never disable a security rule to silence lint (AGENT.md Â§8). â€” Source: eslint output
 - [2026-10-13] [CONTROL-PLANE] Fastify v5 AJV defaults are NOT fail-closed: `removeAdditional:true` silently strips unknown fields (kills `additionalProperties:false` enforcement) and `coerceTypes:'array'` silently retypes scalars (`42`â†’`"42"`). Overridden in `src/app.ts` (`removeAdditional:false, coerceTypes:false`) â€” verified in installed `default-ajv-options.js`, tests prove rejection. Never trust framework validation defaults. â€” Source: node_modules/@fastify/ajv-compiler + node --test
 - [2026-10-13] [CONTROL-PLANE] Wire-shape bug caught by contract test: internal `requestId` serialized as `requestId` instead of SRS Â§11.4 `request_id`. Fixed in `errorBody()` mapper. Contract tests earn their keep. â€” Source: node --test failure output
+
+- [2026-10-13] [RUST] In binary crates every unused `pub` item fails `-D warnings` (dead_code), so shared logic belongs in the `kestrel-common` LIB (pub API exempt) — key classification moved gateway?common for this reason, not taste. Rust tests still cannot execute locally (no link.exe); `cargo check/clippy` prove compilation only — execution happens on CI. — Source: clippy output
 
 ## 6. Open questions / NEEDS-VERIFICATION
 | ID | Question | Blocks | Owner | Status |

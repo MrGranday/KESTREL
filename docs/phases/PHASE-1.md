@@ -30,7 +30,7 @@ Done when: REST CRUD under RLS with traces and meters.
 
 | Task | Title | Requirements | Depends | Acceptance | Status |
 |---|---|---|---|---|---|
-| P1-E03-T01 | Gateway: key verify, JWT verify (JWKS cache, alg allow-list), rate limits, caps check, signed internal context, `x-request-id` | FR-API-001/004/007, FR-API-014, ER-CP-010..014 | P1-E02-T03 | Direct-bypass tests fail closed; wrong-tenant rejected | PLANNED (stub serves `/health` + 404 only) |
+| P1-E03-T01 | Gateway: key verify, JWT verify (JWKS cache, alg allow-list), rate limits, caps check, signed internal context, `x-request-id` | FR-API-001/004/007, FR-API-014, ER-CP-010..014 | P1-E02-T03 | Direct-bypass tests fail closed; wrong-tenant rejected | IN-PROGRESS (partial: `kestrel-common::keys` classification + matrix, header parsing, 400-on-malformed-key wiring, 9 unit tests WRITTEN but not executed locally — no linker; execution pending CI; UNCOMMITTED branch `task/P1-E03-T01-gateway-keys`) |
 | P1-E03-T02 | Data API: one-statement planner, parameterised SQL only, allow-listed identifiers, `SET LOCAL ROLE`, statement timeout, bounded serialise | FR-API-002/003, FR-DB-002/003 | P1-E03-T01 | Schema-to-API + RLS allow/deny tests | PLANNED |
 | P1-E03-T03 | Pooler + request tracing (gateway→data-api→DB) | FR-DB-004, FR-OB-011 | P1-E03-T02 | Trace propagation test; connection-limit test | PLANNED |
 

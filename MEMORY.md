@@ -18,7 +18,7 @@ Entry format:
 
 ## 1. Project snapshot (update when it changes)
 - Current phase: 1 (Core MVP) â€” see `docs/phases/PHASE-1.md`
-- Last completed task: gateway keys in kestrel-common + 400 wiring (compile-verified only, tests NOT executed locally — pending CI; UNCOMMITTED on `task/P1-E03-T01-gateway-keys`) — next: commit on approval, then read CI test result
+- Last completed task: CI green on gateway-keys branch (Rust suite incl. 9 new tests executed on windows-latest, relayed by human 2026-10-13) — next: commit verification docs on approval
 - Repo state: remote `origin` = https://github.com/MrGranday/KESTREL.git; Cargo.lock tracked; target/node_modules/.env ignored
 - Primary languages: Rust, TypeScript, SQL (ADR-001 proposed)
 - Source documents: `docs/spec/SRS_v2.1.md` (requirements); `docs/phases/*` (plans)
@@ -79,6 +79,8 @@ Entry format:
 - [2026-10-13] [CONTROL-PLANE] Wire-shape bug caught by contract test: internal `requestId` serialized as `requestId` instead of SRS Â§11.4 `request_id`. Fixed in `errorBody()` mapper. Contract tests earn their keep. â€” Source: node --test failure output
 
 - [2026-10-13] [RUST] In binary crates every unused `pub` item fails `-D warnings` (dead_code), so shared logic belongs in the `kestrel-common` LIB (pub API exempt) — key classification moved gateway?common for this reason, not taste. Rust tests still cannot execute locally (no link.exe); `cargo check/clippy` prove compilation only — execution happens on CI. — Source: clippy output
+
+- [2026-10-13] [CI] First green Actions run on `task/P1-E03-T01-gateway-keys`: rust fmt/clippy/check/test + node control-plane gates all pass on windows-latest (relayed, not directly observed). Rust tests are now executable via CI — the local linker gap is closed by pushing. — Source: human-relayed CI result 2026-10-13 — Confidence: reported
 
 ## 6. Open questions / NEEDS-VERIFICATION
 | ID | Question | Blocks | Owner | Status |

@@ -215,6 +215,7 @@ OpenTelemetry traces/metrics/logs in every service; structured JSON logs with re
 | 2026-10-13 | CI-WORKFLOW | `.github/workflows/ci.yml` (SHA-pinned checkout/setup-node/rust-toolchain, least-privilege, rust+node gates). UNVALIDATED locally (no YAML runner here); first GitHub Actions run decides. Merged to main. |
 | 2026-10-13 | CRLF-FIX | `.gitattributes` (`text=auto eol=lf`): Windows checkouts produced CRLF, failing prettier --check in CI. Tree renormalized to LF; all gates re-verified green. |
 | 2026-10-13 | GATEWAY-KEYS | `kestrel-common::keys` (prefix parse, FR-API-014 matrix, browser guard) + gateway header parsing + 400-on-malformed-key; 9 unit tests written, compile-verified (fmt/clippy/check), NOT executed locally — CI decides. UNCOMMITTED. |
+| 2026-10-13 | CI-GREEN | First green Actions run (gateway-keys branch): Rust suite incl. 9 new tests + node gates pass on windows-latest (relayed). Local linker gap now covered by CI. UNCOMMITTED docs. |
 
 ## 16. Glossary
 Control plane, data plane, Tier S/D/E, RLS, JWKS, LSN, PITR, outbox, idempotency key, App Plan, Time Machine, Safety Score, MCP — see SRS Appendix D. Add any new term here when first used.

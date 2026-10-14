@@ -16,6 +16,12 @@
       "docs": "https://docs.example.com/errors/gateway_invalid_key"
     },
     {
+      "code": "gateway.rate_limited",
+      "message": "Too many requests.",
+      "retryable": true,
+      "docs": "https://docs.example.com/errors/gateway_rate_limited"
+    },
+    {
       "code": "auth.invalid_credentials",
       "message": "Invalid credentials.",
       "retryable": false,

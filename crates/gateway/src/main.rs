@@ -23,6 +23,16 @@ fn invalid_key_body(request_id: &str) -> String {
     KestrelError::new("gateway.invalid_key", "Invalid request.", request_id, false).to_json_body()
 }
 
+fn unauthorized_body(request_id: &str) -> String {
+    KestrelError::new(
+        "auth.invalid_credentials",
+        "Invalid credentials.",
+        request_id,
+        false,
+    )
+    .to_json_body()
+}
+
 /// Extract the first header value for `name` (case-insensitive) from a raw
 /// HTTP request. Stops at the blank line; trims whitespace. Pure: fully
 /// unit-testable without sockets.
@@ -41,16 +51,28 @@ fn header_value<'a>(request: &'a str, name: &str) -> Option<&'a str> {
     None
 }
 
-/// Decide status + body for a request. Health is public; unknown routes
-/// stay 404; a present-but-malformed key fails closed with 400 (the key
-/// itself is never echoed). Pure: fully unit-testable without sockets.
-fn respond(path: &str, api_key: Option<&str>, request_id: &str) -> (&'static str, String) {
+/// Decide status + body for a request. Health is public (infrastructure
+/// endpoint, no key semantics). Unknown routes stay 404; a
+/// present-but-malformed key fails closed with 400; a valid secret key from
+/// a browser-looking context is rejected with 401 as defence in depth
+/// (SRS §19.2 — documented non-boundary). The key itself is never echoed.
+/// Pure: fully unit-testable without sockets.
+fn respond(
+    path: &str,
+    api_key: Option<&str>,
+    user_agent: Option<&str>,
+    request_id: &str,
+) -> (&'static str, String) {
+    use kestrel_common::keys::{guard_secret_key, parse_api_key};
     if path == "/health" || path == "/healthz" {
         return ("200 OK", health_body(request_id));
     }
     match api_key {
-        Some(key) => match kestrel_common::keys::parse_api_key(key) {
-            Ok(_) => ("404 Not Found", not_found_body(request_id)),
+        Some(key) => match parse_api_key(key) {
+            Ok(kind) => match guard_secret_key(kind, user_agent.unwrap_or("")) {
+                Ok(()) => ("404 Not Found", not_found_body(request_id)),
+                Err(_) => ("401 Unauthorized", unauthorized_body(request_id)),
+            },
             Err(_) => ("400 Bad Request", invalid_key_body(request_id)),
         },
         None => ("404 Not Found", not_found_body(request_id)),
@@ -76,7 +98,8 @@ fn main() {
             .unwrap_or("/");
         let request_id = new_request_id();
         let api_key = header_value(&req, "apikey");
-        let (status, body) = respond(path, api_key, &request_id);
+        let user_agent = header_value(&req, "user-agent");
+        let (status, body) = respond(path, api_key, user_agent, &request_id);
         let resp = format!(
             "HTTP/1.1 {status}\r\ncontent-type: application/json\r\n{REQUEST_ID_HEADER}: {request_id}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
             body.len()
@@ -117,22 +140,47 @@ mod tests {
 
     #[test]
     fn fr_api_013__respond_matrix_health_404_malformed_key() {
-        let (status, body) = respond("/health", None, "req_1");
+        let (status, body) = respond("/health", None, None, "req_1");
         assert_eq!(status, "200 OK");
         assert!(body.contains("req_1"), "{body}");
 
-        let (status, body) = respond("/v1/nope", None, "req_2");
+        let (status, body) = respond("/v1/nope", None, None, "req_2");
         assert_eq!(status, "404 Not Found");
         assert!(body.contains("gateway.not_found"), "{body}");
 
-        let (status, body) = respond("/v1/nope", Some("sb_publishable_ok123"), "req_3");
+        let (status, body) = respond("/v1/nope", Some("sb_publishable_ok123"), None, "req_3");
         assert_eq!(status, "404 Not Found");
         assert!(body.contains("gateway.not_found"), "{body}");
 
-        let (status, body) = respond("/v1/nope", Some("bearer junk"), "req_4");
+        let (status, body) = respond("/v1/nope", Some("bearer junk"), None, "req_4");
         assert_eq!(status, "400 Bad Request");
         assert!(body.contains("gateway.invalid_key"), "{body}");
         assert!(body.contains("req_4"), "{body}");
         assert!(!body.contains("bearer junk"), "{body}");
+    }
+
+    #[test]
+    fn fr_api_007__secret_from_browser_rejected_401_defence_in_depth() {
+        let chrome = Some("Mozilla/5.0 (Windows NT 10.0) Chrome/120.0");
+        let curl = Some("curl/8.0.1");
+        let secret = Some("sb_secret_serverkey123");
+
+        let (status, body) = respond("/v1/nope", secret, chrome, "req_b1");
+        assert_eq!(status, "401 Unauthorized");
+        assert!(body.contains("auth.invalid_credentials"), "{body}");
+        assert!(body.contains("req_b1"), "{body}");
+        assert!(!body.contains("sb_secret_serverkey123"), "{body}");
+
+        // Same secret over a non-browser client: no key semantics yet → 404.
+        let (status, _) = respond("/v1/nope", secret, curl, "req_b2");
+        assert_eq!(status, "404 Not Found");
+
+        // Publishable keys are unaffected by the browser guard.
+        let (status, _) = respond("/v1/nope", Some("sb_publishable_web123"), chrome, "req_b3");
+        assert_eq!(status, "404 Not Found");
+
+        // Health stays public even for browser-looking secret callers.
+        let (status, _) = respond("/health", secret, chrome, "req_b4");
+        assert_eq!(status, "200 OK");
     }
 }

@@ -18,7 +18,7 @@ Entry format:
 
 ## 1. Project snapshot (update when it changes)
 - Current phase: 1 (Core MVP) — see `docs/phases/PHASE-1.md`
-- Last completed task: merging remaining stacks into main (this merge) — next: post-merge gates + push
+- Last completed task: gateway 401 browser-secret guard (wired, compile-verified, tests pending CI; UNCOMMITTED on `task/P1-E03-T01-browser-guard`) - next: commit on approval
 - Repo state: remote `origin` = https://github.com/MrGranday/KESTREL.git; Cargo.lock tracked; target/node_modules/.env ignored
 - Primary languages: Rust, TypeScript, SQL (ADR-001 proposed)
 - Source documents: `docs/spec/SRS_v2.1.md` (requirements); `docs/phases/*` (plans)

@@ -1,0 +1,8 @@
+/**
+ * `@kestrel/policy-linter` — public surface (P1-E05-T03 partial).
+ * Heuristic v1; the parser-based engine replaces these internals later
+ * while keeping the `Finding` shape stable.
+ */
+
+export { PolicyLintError, lintPolicySet, lintSql } from "./rules.ts";
+export type { Finding, PolicyDef, RuleId, Severity } from "./rules.ts";

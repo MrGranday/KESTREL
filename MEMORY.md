@@ -18,7 +18,7 @@ Entry format:
 
 ## 1. Project snapshot (update when it changes)
 - Current phase: 1 (Core MVP) — see `docs/phases/PHASE-1.md`
-- Last completed task: CRLF fix (committed on `task/P1-E01-T01-crlf-fix`, pushed) � next: read CI result; local lint passes (exit 0), needs CI log if still red
+- Last completed task: policy linter v1 (7 rules + set check, 9 corpus tests green, UNCOMMITTED on `task/P1-E05-T03-policy-linter`) � next: commit on approval
 - Repo state: remote `origin` = https://github.com/MrGranday/KESTREL.git; Cargo.lock tracked; target/node_modules/.env ignored
 - Primary languages: Rust, TypeScript, SQL (ADR-001 proposed)
 - Source documents: `docs/spec/SRS_v2.1.md` (requirements); `docs/phases/*` (plans)
@@ -77,6 +77,8 @@ Entry format:
 - [2026-10-13] [SDK-GATES] 2 remaining `security/detect-object-injection` warnings are test-stub header reads with constant keys — reviewed known-safe, rule stays ON. Never disable a security rule to silence lint (AGENT.md §8). — Source: eslint output
 - [2026-10-13] [CONTROL-PLANE] Fastify v5 AJV defaults are NOT fail-closed: `removeAdditional:true` silently strips unknown fields (kills `additionalProperties:false` enforcement) and `coerceTypes:'array'` silently retypes scalars (`42`→`"42"`). Overridden in `src/app.ts` (`removeAdditional:false, coerceTypes:false`) — verified in installed `default-ajv-options.js`, tests prove rejection. Never trust framework validation defaults. — Source: node_modules/@fastify/ajv-compiler + node --test
 - [2026-10-13] [CONTROL-PLANE] Wire-shape bug caught by contract test: internal `requestId` serialized as `requestId` instead of SRS §11.4 `request_id`. Fixed in `errorBody()` mapper. Contract tests earn their keep. — Source: node --test failure output
+
+- [2026-10-13] [LINTER] `security/detect-unsafe-regex` caught two real ReDoS shapes (`\s*=\s*` around a call; nested `(or\s+replace\s+)?` group) � fixed with an explicit linear scan + flat alternatives, not disables. Remaining index warnings are bounded numerics with an in-code disposition note. � Source: eslint output + node --test
 
 ## 6. Open questions / NEEDS-VERIFICATION
 | ID | Question | Blocks | Owner | Status |

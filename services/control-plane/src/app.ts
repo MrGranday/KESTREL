@@ -21,7 +21,10 @@ import {
   newRequestId,
   resolveRequestId,
 } from "./errors.ts";
+import { InputError } from "./errors.ts";
 import type { ControlErrorCode } from "./errors.ts";
+import { clampPageSize, decodeCursor } from "./pagination.ts";
+import { parseProjectRef } from "./refs.ts";
 import spec from "./openapi.json" with { type: "json" };
 
 declare module "fastify" {
@@ -64,6 +67,29 @@ const idempotencyHeaderSchema = {
     [IDEMPOTENCY_KEY_HEADER]: { type: "string", minLength: 1, maxLength: 128 },
   },
 } as const;
+
+const projectRefParamsSchema = {
+  type: "object",
+  required: ["ref"],
+  properties: {
+    ref: { type: "string", pattern: "^[a-z0-9]{20}$" },
+  },
+} as const;
+
+// Query strings arrive as text, so the schema stays string-typed (strict
+// coercion is off); the handler parses numbers via clampPageSize.
+const orgListQuerySchema = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    page_size: { type: "string", maxLength: 16 },
+    cursor: { type: "string", maxLength: 4096 },
+  },
+} as const;
+
+function badRequest(requestId: string): { status: number; body: ReturnType<typeof errorBody> } {
+  return fail("control.bad_request", "Invalid request.", requestId, 400);
+}
 
 export function buildApp(): FastifyInstance {
   const app = Fastify({
@@ -139,6 +165,62 @@ export function buildApp(): FastifyInstance {
       const { status, body } = fail(
         "control.not_implemented",
         "Organisations are not provisioned yet.",
+        request.requestId,
+        501,
+      );
+      return reply.code(status).send(body);
+    },
+  );
+
+  app.get<{ Params: { ref: string } }>(
+    "/v1/projects/:ref",
+    { schema: { params: projectRefParamsSchema } },
+    (request, reply) => {
+      // Schema enforces the pattern; re-parse to the branded type so the
+      // value reaching future DB code is already validated (fail closed).
+      try {
+        parseProjectRef(request.params.ref);
+      } catch (error) {
+        if (error instanceof InputError) {
+          const mapped = badRequest(request.requestId);
+          return reply.code(mapped.status).send(mapped.body);
+        }
+        throw error;
+      }
+      const { status, body } = fail(
+        "control.not_implemented",
+        "Projects are not provisioned yet.",
+        request.requestId,
+        501,
+      );
+      return reply.code(status).send(body);
+    },
+  );
+
+  app.get<{ Querystring: { page_size?: string; cursor?: string } }>(
+    "/v1/orgs",
+    { schema: { querystring: orgListQuerySchema } },
+    (request, reply) => {
+      // Query strings arrive as text: parse strictly here (schema stays
+      // string-typed since coercion is off). Values are validated only;
+      // listing itself is deferred to the database layer.
+      try {
+        if (request.query.page_size !== undefined) {
+          clampPageSize(Number(request.query.page_size));
+        }
+        if (request.query.cursor !== undefined) {
+          decodeCursor(request.query.cursor);
+        }
+      } catch (error) {
+        if (error instanceof InputError) {
+          const mapped = badRequest(request.requestId);
+          return reply.code(mapped.status).send(mapped.body);
+        }
+        throw error;
+      }
+      const { status, body } = fail(
+        "control.not_implemented",
+        "Organisation listing is not provisioned yet.",
         request.requestId,
         501,
       );

@@ -18,7 +18,7 @@ Entry format:
 
 ## 1. Project snapshot (update when it changes)
 - Current phase: 1 (Core MVP) — see `docs/phases/PHASE-1.md`
-- Last completed task: CRLF fix (committed on `task/P1-E01-T01-crlf-fix`, pushed) � next: read CI result; local lint passes (exit 0), needs CI log if still red
+- Last completed task: route wiring (GET /v1/projects/:ref + GET /v1/orgs paginated, 30 tests green, UNCOMMITTED on `task/P1-E02-T01-route-wiring`) � next: commit on approval
 - Repo state: remote `origin` = https://github.com/MrGranday/KESTREL.git; Cargo.lock tracked; target/node_modules/.env ignored
 - Primary languages: Rust, TypeScript, SQL (ADR-001 proposed)
 - Source documents: `docs/spec/SRS_v2.1.md` (requirements); `docs/phases/*` (plans)
@@ -77,6 +77,8 @@ Entry format:
 - [2026-10-13] [SDK-GATES] 2 remaining `security/detect-object-injection` warnings are test-stub header reads with constant keys — reviewed known-safe, rule stays ON. Never disable a security rule to silence lint (AGENT.md §8). — Source: eslint output
 - [2026-10-13] [CONTROL-PLANE] Fastify v5 AJV defaults are NOT fail-closed: `removeAdditional:true` silently strips unknown fields (kills `additionalProperties:false` enforcement) and `coerceTypes:'array'` silently retypes scalars (`42`→`"42"`). Overridden in `src/app.ts` (`removeAdditional:false, coerceTypes:false`) — verified in installed `default-ajv-options.js`, tests prove rejection. Never trust framework validation defaults. — Source: node_modules/@fastify/ajv-compiler + node --test
 - [2026-10-13] [CONTROL-PLANE] Wire-shape bug caught by contract test: internal `requestId` serialized as `requestId` instead of SRS §11.4 `request_id`. Fixed in `errorBody()` mapper. Contract tests earn their keep. — Source: node --test failure output
+
+- [2026-10-13] [CONTROL-PLANE] Query strings arrive as text and strict coercion is off, so schemas stay string-typed while handlers parse via clampPageSize/decodeCursor (unknown query keys still rejected by schema). � Source: src/app.ts + node --test
 
 ## 6. Open questions / NEEDS-VERIFICATION
 | ID | Question | Blocks | Owner | Status |

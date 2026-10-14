@@ -30,7 +30,7 @@ Done when: REST CRUD under RLS with traces and meters.
 
 | Task | Title | Requirements | Depends | Acceptance | Status |
 |---|---|---|---|---|---|
-| P1-E03-T01 | Gateway: key verify, JWT verify (JWKS cache, alg allow-list), rate limits, caps check, signed internal context, `x-request-id` | FR-API-001/004/007, FR-API-014, ER-CP-010..014 | P1-E02-T03 | Direct-bypass tests fail closed; wrong-tenant rejected | IN-PROGRESS (partial: keys classification + header parsing + 400-on-malformed + 401 secret-from-browser; tests green on CI; JWT/rate-limits/caps deferred; UNCOMMITTED branch `task/P1-E03-T01-browser-guard`) |
+| P1-E03-T01 | Gateway: key verify, JWT verify (JWKS cache, alg allow-list), rate limits, caps check, signed internal context, `x-request-id` | FR-API-001/004/007, FR-API-014, ER-CP-010..014 | P1-E02-T03 | Direct-bypass tests fail closed; wrong-tenant rejected | IN-PROGRESS (partial: keys + 400/401 + token-bucket limits with 429+Retry-After; Rust tests written, compile-verified, execution pending CI; JWT/caps deferred; UNCOMMITTED branch `task/P1-E03-T01-rate-limits`) |
 | P1-E03-T02 | Data API: one-statement planner, parameterised SQL only, allow-listed identifiers, `SET LOCAL ROLE`, statement timeout, bounded serialise | FR-API-002/003, FR-DB-002/003 | P1-E03-T01 | Schema-to-API + RLS allow/deny tests | PLANNED |
 | P1-E03-T03 | Pooler + request tracing (gateway→data-api→DB) | FR-DB-004, FR-OB-011 | P1-E03-T02 | Trace propagation test; connection-limit test | PLANNED |
 

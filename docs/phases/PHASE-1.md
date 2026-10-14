@@ -80,7 +80,7 @@ Done when: §15.1 checklist satisfied; private beta.
 
 | Task | Title | Requirements | Depends | Acceptance | Status |
 |---|---|---|---|---|---|
-| P1-E08-T01 | Tenant-isolation suite (`tests/isolation`: every endpoint/table/key × wrong tenant × anon × expired) | §13.2, §15 | P1-E03..E06 | Zero known failures (blocking) | PLANNED (dirs exist, empty) |
+| P1-E08-T01 | Tenant-isolation suite (`tests/isolation`: every endpoint/table/key × wrong tenant × anon × expired) | §13.2, §15 | P1-E03..E06 | Zero known failures (blocking) | IN-PROGRESS (prep only: `packages/test-kit` seeded RNG/clock/synthetic fixtures, 6 tests green; suite itself needs services + DB; UNCOMMITTED branch `task/P1-E08-T01-test-fixtures`) |
 | P1-E08-T02 | Load (p95 budgets §12.2) + backup/PITR + restore drill + export | §12.2, FR-DB-008, FR-OP-006 | P1-E02-T02 | RTO/RPO measured; round-trip export passes | PLANNED |
 | P1-E08-T03 | Security review + status page + docs + private beta (20 design partners) | §15.1, §13.2 | P1-E08-T01/T02 | Pen-test scheduled; §15.1 boxes ticked | PLANNED |
 

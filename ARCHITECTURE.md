@@ -214,6 +214,7 @@ OpenTelemetry traces/metrics/logs in every service; structured JSON logs with re
 | 2026-10-13 | HELPERS+LIFECYCLE+IAC | `refs.ts`/`pagination.ts`/`key-lifecycle.ts` pure (26 tests green); `infra/tofu` skeleton (versions/variables/provider+README) UNVALIDATED — no tofu/AWS here, not for apply. Merged to main. |
 | 2026-10-13 | CI-WORKFLOW | `.github/workflows/ci.yml` (SHA-pinned checkout/setup-node/rust-toolchain, least-privilege, rust+node gates). UNVALIDATED locally (no YAML runner here); first GitHub Actions run decides. Merged to main. |
 | 2026-10-13 | CRLF-FIX | `.gitattributes` (`text=auto eol=lf`): Windows checkouts produced CRLF, failing prettier --check in CI. Tree renormalized to LF; all gates re-verified green. |
+| 2026-10-13 | TEST-KIT | `packages/test-kit` (mulberry32, FakeClock, synthetic tenants; 6 tests green; no new deps). Prep for P1-E08-T01 isolation suite. UNCOMMITTED. |
 
 ## 16. Glossary
 Control plane, data plane, Tier S/D/E, RLS, JWKS, LSN, PITR, outbox, idempotency key, App Plan, Time Machine, Safety Score, MCP — see SRS Appendix D. Add any new term here when first used.

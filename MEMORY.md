@@ -86,6 +86,7 @@ Entry format:
 
 - [2026-10-13] [CONTROL-PLANE] Query strings arrive as text and strict coercion is off, so schemas stay string-typed while handlers parse via clampPageSize/decodeCursor (unknown query keys still rejected by schema). — Source: src/app.ts + node --test
 - [2026-10-13] [STUDIO] eslint-plugin-react-hooks v7 moved the flat config to `configs.flat.recommended` (`configs["flat/recommended"]` is undefined) and flags sync setState-in-effect (fixed via useState initializers) + `any` from import.meta.env (fixed with unknown narrowing). — Source: eslint output
+- [2026-10-13] [LINTER] `security/detect-unsafe-regex` caught two real ReDoS shapes (`\s*=\s*` around a call; nested `(or\s+replace\s+)?` group) — fixed with an explicit linear scan + flat alternatives, not disables. Remaining index warnings are bounded numerics with an in-code disposition note. — Source: eslint output + node --test
 
 ## 6. Open questions / NEEDS-VERIFICATION
 | ID | Question | Blocks | Owner | Status |

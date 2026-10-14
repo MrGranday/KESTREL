@@ -52,7 +52,7 @@ Done when: new developer reaches protected CRUD ≤ 15 min.
 |---|---|---|---|---|---|
 | P1-E05-T01 | CLI single static binary (login, init, local dev, migration, typegen, deploy; JSON mode) + `kestrel dev` | FR-DX-001/003/009 | P1-E03-T02 | Cold-install test on 3 OSes | PLANNED |
 | P1-E05-T02 | Migrations (ordered, checksummed, lock-risk + rollback notes) + risk report v1 + drift diff | FR-DB-005/010, FR-DX-004 | P1-E05-T01 | Repeat-apply safe; drift fixtures detected | PLANNED |
-| P1-E05-T03 | Policy linter v1 (TO clause, FOR ALL, UPDATE-without-SELECT, null-unsafe uid, user_metadata, unwrapped helpers, leading-index) + pgTAP emit | FR-PS-009/010, FR-SD-002, FR-DB-011 | P1-E02-T02 | Lint corpus true/false positives | PLANNED |
+| P1-E05-T03 | Policy linter v1 (TO clause, FOR ALL, UPDATE-without-SELECT, null-unsafe uid, user_metadata, unwrapped helpers, leading-index) + pgTAP emit | FR-PS-009/010, FR-SD-002, FR-DB-011 | P1-E02-T02 | Lint corpus true/false positives | IN-PROGRESS (heuristic v1: 7 rules + set check, 9 corpus tests green; pgTAP emit + leading-index + parser engine deferred; UNCOMMITTED branch `task/P1-E05-T03-policy-linter`) |
 | P1-E05-T04 | TypeScript SDK (typed, structured errors) + generated types | FR-DX-002 | P1-E03-T02 | SDK contract tests | IN-PROGRESS (partial 2026-10-13: `packages/sdk-js` errors + core client, 15 tests green; typed resources deferred to P1-E03-T02) |
 
 ## E06 — Metering, caps, billing (weeks 9–13)

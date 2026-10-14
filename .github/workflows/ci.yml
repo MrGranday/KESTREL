@@ -12,8 +12,8 @@
 # from `.nvmrc`. Direct cargo/npm commands (no `make`: Windows runners
 # lack it without choco — see Makefile header).
 #
-# NOTE: the matrix lists only TS packages present on THIS tree
-# (`packages/sdk-js` joins when its branch merges; keep in sync then).
+# NOTE: keep the matrix in sync with the TS packages on the tree
+# (test-kit / policy-linter / studio join when their branches merge).
 #
 # NOT yet in CI (follow-ups, each needs its own verification):
 # integration/isolation/contract suites (need Postgres harness), secret
@@ -58,6 +58,7 @@ jobs:
       fail-fast: false
       matrix:
         package:
+          - packages/sdk-js
           - services/control-plane
     defaults:
       run:

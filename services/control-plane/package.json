@@ -22,6 +22,7 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@kestrel/sdk-js": "file:../../packages/sdk-js",
     "@types/node": "24.19.0",
     "eslint": "10.11.0",
     "eslint-plugin-security": "4.1.0",

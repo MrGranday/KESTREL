@@ -18,7 +18,7 @@ Entry format:
 
 ## 1. Project snapshot (update when it changes)
 - Current phase: 1 (Core MVP) — see `docs/phases/PHASE-1.md`
-- Last completed task: gateway rate limits (token bucket + 429/Retry-After, compile-verified, tests pending CI; UNCOMMITTED on `task/P1-E03-T01-rate-limits`) - next: commit on approval
+- Last completed task: pgTAP emit (escape-correct, plan-count invariant, 14 linter tests green, UNCOMMITTED on `task/P1-E05-T03-pgtap-emit`) - next: commit on approval
 - Repo state: remote `origin` = https://github.com/MrGranday/KESTREL.git; Cargo.lock tracked; target/node_modules/.env ignored
 - Primary languages: Rust, TypeScript, SQL (ADR-001 proposed)
 - Source documents: `docs/spec/SRS_v2.1.md` (requirements); `docs/phases/*` (plans)

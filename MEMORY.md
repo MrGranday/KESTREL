@@ -18,7 +18,7 @@ Entry format:
 
 ## 1. Project snapshot (update when it changes)
 - Current phase: 1 (Core MVP) — see `docs/phases/PHASE-1.md`
-- Last completed task: gateway 401 browser-secret guard (wired, compile-verified, tests pending CI; UNCOMMITTED on `task/P1-E03-T01-browser-guard`) - next: commit on approval
+- Last completed task: CI green on browser-guard branch (401 matrix tests executed, relayed 2026-10-13) - next: commit verification docs on approval
 - Repo state: remote `origin` = https://github.com/MrGranday/KESTREL.git; Cargo.lock tracked; target/node_modules/.env ignored
 - Primary languages: Rust, TypeScript, SQL (ADR-001 proposed)
 - Source documents: `docs/spec/SRS_v2.1.md` (requirements); `docs/phases/*` (plans)
@@ -91,6 +91,8 @@ Entry format:
 
 - [2026-10-13] [CI] First green Actions run on `task/P1-E03-T01-gateway-keys`: rust fmt/clippy/check/test + node control-plane gates all pass on windows-latest (relayed, not directly observed). Rust tests are now executable via CI - the local linker gap is closed by pushing. - Source: human-relayed CI result 2026-10-13 - Confidence: reported
 
+
+- [2026-10-13] [CI] Second green run on `task/P1-E03-T01-browser-guard`: 401 matrix + all prior suites pass (relayed). Push-to-verify loop holding for Rust. - Source: human-relayed CI result 2026-10-13 - Confidence: reported
 
 ## 6. Open questions / NEEDS-VERIFICATION
 | ID | Question | Blocks | Owner | Status |

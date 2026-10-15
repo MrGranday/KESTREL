@@ -20,7 +20,7 @@
 import { KestrelSdkError } from "./errors.ts";
 
 /** Comparison operators the server planner accepts (FR-API-003). */
-export const FILTER_OPERATORS = ["eq", "neq", "gt", "gte", "lt", "lte"] as const;
+export const FILTER_OPERATORS = ["eq", "neq", "gt", "gte", "lt", "lte", "like", "ilike"] as const;
 export type FilterOperator = (typeof FILTER_OPERATORS)[number];
 
 /** Sort directions the server planner accepts. */
@@ -158,7 +158,7 @@ export class SelectBuilder<Row extends object> {
   /** Add a filter conjunct (`AND`). Value stays opaque for future binding. */
   where(column: keyof Row & string, op: FilterOperator, value: unknown): this {
     if (!FILTER_OPERATORS.includes(op)) {
-      throw invalidResource("filter op must be eq, neq, gt, gte, lt, or lte.");
+      throw invalidResource("filter op must be eq, neq, gt, gte, lt, lte, like, or ilike.");
     }
     this.checkMember(column);
     if (this.filters.length >= MAX_FILTERS) {

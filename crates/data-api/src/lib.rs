@@ -12,7 +12,7 @@
 //! - everything is bounded (identifier length, column count, filter count,
 //!   sort-key count, row limit).
 //!
-//! Deferred (same task, later slices): `LIKE`/pattern ops with escaping +
+//! Deferred (same task, later slices): literal-match escaping helpers +
 //! fuzz corpus, multi-column keysets (row-value syntax), execution via
 //! pooler with `SET LOCAL ROLE` + statement timeout, HTTP wiring, RLS
 //! allow/deny tests against real Postgres. No DB, no network, no auth
@@ -84,8 +84,10 @@ pub fn is_safe_identifier(name: &str) -> bool {
 
 /// Allow-listed comparison operators (FR-API-003). Rendered into SQL from
 /// the enum only — never from caller text (see [`parse_filter_op`]).
-/// Pattern operators (`LIKE`/`ILIKE`) are deliberately absent: they arrive
-/// with escaping rules plus a fuzz corpus in a later slice.
+/// Pattern operators always carry an explicit `ESCAPE` so matching never
+/// depends on database defaults; the pattern itself binds as the value
+/// (wildcards intentional), while literal-match escaping helpers arrive
+/// with the executor work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FilterOp {
     Eq,
@@ -94,6 +96,8 @@ pub enum FilterOp {
     Gte,
     Lt,
     Lte,
+    Like,
+    Ilike,
 }
 
 impl FilterOp {
@@ -105,14 +109,25 @@ impl FilterOp {
             FilterOp::Gte => ">=",
             FilterOp::Lt => "<",
             FilterOp::Lte => "<=",
+            FilterOp::Like => "LIKE",
+            FilterOp::Ilike => "ILIKE",
+        }
+    }
+
+    /// Trailing clause after the `$n` placeholder: pattern operators pin
+    /// `ESCAPE '\'` (backslash literal under standard-conforming strings).
+    fn suffix(self) -> &'static str {
+        match self {
+            FilterOp::Like | FilterOp::Ilike => " ESCAPE '\\'",
+            _ => "",
         }
     }
 }
 
 /// Parse operator text at the API boundary. Accepts exactly
-/// `eq | neq | gt | gte | lt | lte` (canonical lowercase); anything else —
-/// `=`, `LIKE`, uppercase, trailing spaces, injected SQL — returns `None`
-/// (fail closed). Values never pass through here at all.
+/// `eq | neq | gt | gte | lt | lte | like | ilike` (canonical lowercase);
+/// anything else — `=`, uppercase, trailing spaces, injected SQL —
+/// returns `None` (fail closed). Values never pass through here at all.
 pub fn parse_filter_op(text: &str) -> Option<FilterOp> {
     match text {
         "eq" => Some(FilterOp::Eq),
@@ -121,6 +136,8 @@ pub fn parse_filter_op(text: &str) -> Option<FilterOp> {
         "gte" => Some(FilterOp::Gte),
         "lt" => Some(FilterOp::Lt),
         "lte" => Some(FilterOp::Lte),
+        "like" => Some(FilterOp::Like),
+        "ilike" => Some(FilterOp::Ilike),
         _ => None,
     }
 }
@@ -336,6 +353,7 @@ pub fn plan_select_full(
             sql.push_str(f.op.sql());
             sql.push_str(" $");
             sql.push_str(&(i + 1).to_string());
+            sql.push_str(f.op.suffix());
         }
     }
     if let Some(bound) = keyset {
@@ -569,14 +587,16 @@ mod tests {
         assert_eq!(parse_filter_op("gte"), Some(FilterOp::Gte));
         assert_eq!(parse_filter_op("lt"), Some(FilterOp::Lt));
         assert_eq!(parse_filter_op("lte"), Some(FilterOp::Lte));
+        assert_eq!(parse_filter_op("like"), Some(FilterOp::Like));
+        assert_eq!(parse_filter_op("ilike"), Some(FilterOp::Ilike));
         // Symbols, SQL words, case variants, padding, injection — all None.
         // Operator text can never become SQL: rendering reads the enum only.
         for bad in [
             "=",
             "<>",
             "==",
-            "like",
             "LIKE",
+            "ILIKE",
             "EQ",
             "Eq",
             "eq ",
@@ -606,6 +626,23 @@ mod tests {
             assert_eq!(
                 q.sql,
                 format!("SELECT \"id\" FROM \"users\" WHERE \"id\" {sym} $1 LIMIT 10")
+            );
+            assert_eq!(q.param_count, 1);
+        }
+    }
+
+    #[test]
+    fn fr_api_003__like_renders_with_mandatory_escape() {
+        let (tables, cols) = schema();
+        for (op, keyword) in [(FilterOp::Like, "LIKE"), (FilterOp::Ilike, "ILIKE")] {
+            let f = [Filter { column: "name", op }];
+            let q = plan_select_where("users", &["id"], &f, &tables, &cols, 10).expect("op valid");
+            assert_eq!(
+                q.sql,
+                format!(
+                    "SELECT \"id\" FROM \"users\" WHERE \"name\" {keyword} $1 ESCAPE '\\' LIMIT 10"
+                ),
+                "{q:?}"
             );
             assert_eq!(q.param_count, 1);
         }

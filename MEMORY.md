@@ -20,6 +20,7 @@ Entry format:
 - Current phase: 1 (Core MVP) — see `docs/phases/PHASE-1.md`
 - Last completed task: gateway rate limits (token bucket + 429/Retry-After, compile-verified, tests pending CI; UNCOMMITTED on `task/P1-E03-T01-rate-limits`) - next: commit on approval
 - [2026-10-15] [READ-TIMEOUT] On `task/P1-E03-T01-read-timeout`: fixed broken `handle_stream` extraction (bad indent + missing `Ok` return), added WRITE_TIMEOUT 10s + MAX_REQUEST_BYTES 8k + empty-read early-Ok; 3 loopback tests added (health 200, gone-away Ok, 100ms timeout errs). `cargo fmt/check/clippy` green; `cargo test` still blocked locally (no link.exe), execution pending CI. — Source: `cargo check/clippy` output 2026-10-15 — Confidence: verified (compile only)
+- [2026-10-15] [READ-TIMEOUT-PUSH] Committed b5aaf59 + pushed `task/P1-E03-T01-read-timeout` to origin (PR: https://github.com/MrGranday/KESTREL/pull/new/task/P1-E03-T01-read-timeout). No `gh` CLI here — CI result must be relayed from GitHub Actions web UI. — Confidence: verified
 - Repo state: remote `origin` = https://github.com/MrGranday/KESTREL.git; Cargo.lock tracked; target/node_modules/.env ignored
 - Primary languages: Rust, TypeScript, SQL (ADR-001 proposed)
 - Source documents: `docs/spec/SRS_v2.1.md` (requirements); `docs/phases/*` (plans)

@@ -10,13 +10,13 @@
 //!   the caller and are bound by the executor);
 //! - exactly one statement is ever produced (no `;`, no stacked queries);
 //! - everything is bounded (identifier length, column count, filter count,
-//!   row limit).
+//!   sort-key count, row limit).
 //!
 //! Deferred (same task, later slices): `LIKE`/pattern ops with escaping +
-//! fuzz corpus, execution via pooler with `SET LOCAL ROLE` + statement
-//! timeout, HTTP wiring, RLS allow/deny tests against real Postgres. No DB,
-//! no network, no auth decisions here — and no new dependencies (std-only,
-//! SEC-SC-01).
+//! fuzz corpus, keyset pagination cursors, execution via pooler with
+//! `SET LOCAL ROLE` + statement timeout, HTTP wiring, RLS allow/deny tests
+//! against real Postgres. No DB, no network, no auth decisions here — and no
+//! new dependencies (std-only, SEC-SC-01).
 
 /// Postgres `NAMEDATALEN - 1`: identifiers longer than this cannot exist.
 pub const MAX_IDENTIFIER_LEN: usize = 63;
@@ -24,6 +24,9 @@ pub const MAX_IDENTIFIER_LEN: usize = 63;
 pub const MAX_COLUMNS: usize = 64;
 /// Max `WHERE` conjuncts per planned statement (filter-bomb protection).
 pub const MAX_FILTERS: usize = 16;
+/// Max `ORDER BY` keys per planned statement: a primary key plus a few
+/// tiebreakers is plenty; unbounded sort keys are a planning DoS vector.
+pub const MAX_SORT_KEYS: usize = 4;
 /// Max rows per planned statement (endpoint page caps arrive later).
 pub const MAX_LIMIT: u64 = 1000;
 
@@ -42,6 +45,8 @@ pub enum PlanError {
     BadColumnSet,
     /// More than [`MAX_FILTERS`] `WHERE` conjuncts.
     TooManyFilters,
+    /// More than [`MAX_SORT_KEYS`] `ORDER BY` keys.
+    TooManySortKeys,
     /// Limit outside `1..=[MAX_LIMIT]`.
     BadLimit,
 }
@@ -124,6 +129,43 @@ pub struct Filter<'a> {
     pub op: FilterOp,
 }
 
+/// Sort direction (CODING_STANDARDS.md §5: sorting with allow-listed
+/// columns). Rendered into SQL from the enum only — never from caller text
+/// (see [`parse_sort_dir`]). No expression sorts, no per-key `NULLS FIRST`
+/// yet: deterministic default ordering only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortDir {
+    Asc,
+    Desc,
+}
+
+impl SortDir {
+    fn sql(self) -> &'static str {
+        match self {
+            SortDir::Asc => "ASC",
+            SortDir::Desc => "DESC",
+        }
+    }
+}
+
+/// Parse sort-direction text at the API boundary. Accepts exactly
+/// `asc | desc` (canonical lowercase); anything else returns `None`
+/// (fail closed).
+pub fn parse_sort_dir(text: &str) -> Option<SortDir> {
+    match text {
+        "asc" => Some(SortDir::Asc),
+        "desc" => Some(SortDir::Desc),
+        _ => None,
+    }
+}
+
+/// One `ORDER BY` key: an allow-listed column plus a direction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SortKey<'a> {
+    pub column: &'a str,
+    pub dir: SortDir,
+}
+
 fn check_column(col: &str, schema_columns: &[&str]) -> Result<(), PlanError> {
     if !is_safe_identifier(col) {
         return Err(PlanError::BadIdentifier);
@@ -170,6 +212,33 @@ pub fn plan_select_where(
     schema_columns: &[&str],
     limit: u64,
 ) -> Result<PlannedQuery, PlanError> {
+    plan_select_full(
+        table,
+        columns,
+        filters,
+        &[],
+        schema_tables,
+        schema_columns,
+        limit,
+    )
+}
+
+/// Plan `SELECT <columns> FROM <table> WHERE <filters> ORDER BY <order>
+/// LIMIT <limit>`.
+///
+/// Sort rules, in addition to [`plan_select_where`]:
+/// - 0..=[`MAX_SORT_KEYS`] keys, rendered `"col" ASC|DESC` comma-joined;
+/// - each sort column passes [`check_column`]; direction renders from the
+///   [`SortDir`] enum only, so hostile direction text cannot reach SQL.
+pub fn plan_select_full(
+    table: &str,
+    columns: &[&str],
+    filters: &[Filter<'_>],
+    order: &[SortKey<'_>],
+    schema_tables: &[&str],
+    schema_columns: &[&str],
+    limit: u64,
+) -> Result<PlannedQuery, PlanError> {
     if !is_safe_identifier(table) {
         return Err(PlanError::BadIdentifier);
     }
@@ -187,6 +256,12 @@ pub fn plan_select_where(
     }
     for f in filters {
         check_column(f.column, schema_columns)?;
+    }
+    if order.len() > MAX_SORT_KEYS {
+        return Err(PlanError::TooManySortKeys);
+    }
+    for s in order {
+        check_column(s.column, schema_columns)?;
     }
     if limit == 0 || limit > MAX_LIMIT {
         return Err(PlanError::BadLimit);
@@ -215,6 +290,18 @@ pub fn plan_select_where(
             sql.push_str(f.op.sql());
             sql.push_str(" $");
             sql.push_str(&(i + 1).to_string());
+        }
+    }
+    if !order.is_empty() {
+        sql.push_str(" ORDER BY ");
+        for (i, s) in order.iter().enumerate() {
+            if i > 0 {
+                sql.push_str(", ");
+            }
+            sql.push('"');
+            sql.push_str(s.column);
+            sql.push_str("\" ");
+            sql.push_str(s.dir.sql());
         }
     }
     sql.push_str(" LIMIT ");
@@ -479,6 +566,112 @@ mod tests {
         assert_eq!(
             plan_select_where("users", &["id"], &too_many, &tables, &cols, 10),
             Err(PlanError::TooManyFilters)
+        );
+    }
+
+    #[test]
+    fn fr_api_003__order_by_happy_path_exact_sql() {
+        let (tables, cols) = schema();
+        let filters = [Filter {
+            column: "id",
+            op: FilterOp::Gt,
+        }];
+        let order = [
+            SortKey {
+                column: "name",
+                dir: SortDir::Asc,
+            },
+            SortKey {
+                column: "id",
+                dir: SortDir::Desc,
+            },
+        ];
+        let q = plan_select_full("users", &["id"], &filters, &order, &tables, &cols, 25)
+            .expect("valid ordered plan");
+        assert_eq!(
+            q.sql,
+            "SELECT \"id\" FROM \"users\" WHERE \"id\" > $1 ORDER BY \"name\" ASC, \"id\" DESC LIMIT 25",
+            "{q:?}"
+        );
+        assert_eq!(q.param_count, 1);
+    }
+
+    #[test]
+    fn fr_api_003__empty_order_matches_unordered_plan() {
+        let (tables, cols) = schema();
+        let filters = [Filter {
+            column: "id",
+            op: FilterOp::Eq,
+        }];
+        let via_full = plan_select_full("users", &["id"], &filters, &[], &tables, &cols, 10)
+            .expect("empty order ok");
+        let via_where =
+            plan_select_where("users", &["id"], &filters, &tables, &cols, 10).expect("where ok");
+        assert_eq!(via_full, via_where);
+    }
+
+    #[test]
+    fn fr_api_003__sort_column_must_be_allow_listed() {
+        let (tables, cols) = schema();
+        let bad_unknown = [SortKey {
+            column: "password_hash",
+            dir: SortDir::Asc,
+        }];
+        assert_eq!(
+            plan_select_full("users", &["id"], &[], &bad_unknown, &tables, &cols, 10),
+            Err(PlanError::UnknownColumn)
+        );
+        let bad_charset = [SortKey {
+            column: "id DESC; DROP TABLE users--",
+            dir: SortDir::Asc,
+        }];
+        assert_eq!(
+            plan_select_full("users", &["id"], &[], &bad_charset, &tables, &cols, 10),
+            Err(PlanError::BadIdentifier)
+        );
+    }
+
+    #[test]
+    fn fr_api_003__sort_dir_allow_list_rejects_everything_else() {
+        assert_eq!(parse_sort_dir("asc"), Some(SortDir::Asc));
+        assert_eq!(parse_sort_dir("desc"), Some(SortDir::Desc));
+        // Keywords, case variants, padding, injection — all None. Direction
+        // text can never become SQL: rendering reads the enum only.
+        for bad in [
+            "ASC",
+            "DESC",
+            "asc ",
+            " asc",
+            "",
+            "ascending",
+            "1",
+            "asc;DROP",
+            "desc--",
+        ] {
+            assert_eq!(parse_sort_dir(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn sec_code_07__sort_key_count_bounded_fail_closed() {
+        let (tables, cols) = schema();
+        let ok: Vec<SortKey<'_>> = (0..MAX_SORT_KEYS)
+            .map(|_| SortKey {
+                column: "id",
+                dir: SortDir::Asc,
+            })
+            .collect();
+        plan_select_full("users", &["id"], &[], &ok, &tables, &cols, 10)
+            .expect("boundary sort count valid");
+        let too_many: Vec<SortKey<'_>> = (0..MAX_SORT_KEYS + 1)
+            .map(|_| SortKey {
+                column: "id",
+                dir: SortDir::Asc,
+            })
+            .collect();
+        assert_eq!(
+            plan_select_full("users", &["id"], &[], &too_many, &tables, &cols, 10),
+            Err(PlanError::TooManySortKeys)
         );
     }
 }

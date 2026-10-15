@@ -1,0 +1,12 @@
+[package]
+name = "kestrel-migrate"
+version = "0.1.0"
+edition = "2021"
+description = "Migration manifest + lock-risk scan (P1-E05-T02 partial, no runner yet)"
+license = "Apache-2.0"
+
+[lib]
+name = "kestrel_migrate"
+path = "src/lib.rs"
+
+[dependencies]

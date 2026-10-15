@@ -20,3 +20,7 @@ version = "0.1.0"
 dependencies = [
  "kestrel-common",
 ]
+
+[[package]]
+name = "kestrel-migrate"
+version = "0.1.0"

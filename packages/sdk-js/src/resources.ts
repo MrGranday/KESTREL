@@ -20,7 +20,17 @@
 import { KestrelSdkError } from "./errors.ts";
 
 /** Comparison operators the server planner accepts (FR-API-003). */
-export const FILTER_OPERATORS = ["eq", "neq", "gt", "gte", "lt", "lte", "like", "ilike"] as const;
+export const FILTER_OPERATORS = [
+  "eq",
+  "neq",
+  "gt",
+  "gte",
+  "lt",
+  "lte",
+  "like",
+  "ilike",
+  "in",
+] as const;
 export type FilterOperator = (typeof FILTER_OPERATORS)[number];
 
 /** Sort directions the server planner accepts. */
@@ -37,6 +47,8 @@ const MAX_FILTERS = 16;
 const MAX_SORT_KEYS = 4;
 /** MIRROR `crates/data-api` MAX_LIMIT. */
 const MAX_LIMIT = 1000;
+/** MIRROR `crates/data-api` MAX_IN_LIST. */
+const MAX_IN_LIST = 100;
 const MAX_SCHEMA_COLUMNS = 1024;
 
 /** Anchored single-class pattern: linear-time, no backtracking risk. */
@@ -155,14 +167,23 @@ export class SelectBuilder<Row extends object> {
     return this;
   }
 
-  /** Add a filter conjunct (`AND`). Value stays opaque for future binding. */
+  /**
+   * Add a filter conjunct (`AND`). Value stays opaque for future binding;
+   * for `in` it must be an array of 1..100 JSON values (mirrors the
+   * server's `MAX_IN_LIST`).
+   */
   where(column: keyof Row & string, op: FilterOperator, value: unknown): this {
     if (!FILTER_OPERATORS.includes(op)) {
-      throw invalidResource("filter op must be eq, neq, gt, gte, lt, lte, like, or ilike.");
+      throw invalidResource("filter op must be eq, neq, gt, gte, lt, lte, like, ilike, or in.");
     }
     this.checkMember(column);
     if (this.filters.length >= MAX_FILTERS) {
       throw invalidResource("at most 16 filters per select.");
+    }
+    if (op === "in") {
+      if (!Array.isArray(value) || value.length === 0 || value.length > MAX_IN_LIST) {
+        throw invalidResource("in filters need an array of 1..100 values.");
+      }
     }
     this.filters.push({ column, op, value });
     return this;

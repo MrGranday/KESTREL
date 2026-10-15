@@ -45,6 +45,8 @@ pub enum PlanError {
     BadColumnSet,
     /// More than [`MAX_FILTERS`] `WHERE` conjuncts.
     TooManyFilters,
+    /// `IN` list outside `1..=[`MAX_IN_LIST`]` (empty or list-bomb).
+    BadInList,
     /// More than [`MAX_SORT_KEYS`] `ORDER BY` keys.
     TooManySortKeys,
     /// Keyset seek is not anchored to the sort order: either no `ORDER BY`
@@ -87,7 +89,8 @@ pub fn is_safe_identifier(name: &str) -> bool {
 /// Pattern operators always carry an explicit `ESCAPE` so matching never
 /// depends on database defaults; the pattern itself binds as the value
 /// (wildcards intentional), while literal-match escaping helpers arrive
-/// with the executor work.
+/// with the executor work. `In(n)` binds `n` positional values
+/// (`IN ($a, …, $b)`); the count is validated against [`MAX_IN_LIST`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FilterOp {
     Eq,
@@ -98,7 +101,11 @@ pub enum FilterOp {
     Lte,
     Like,
     Ilike,
+    In(usize),
 }
+
+/// Max elements of one `IN` list (list-bomb protection, SEC-CODE-07).
+pub const MAX_IN_LIST: usize = 100;
 
 impl FilterOp {
     fn sql(self) -> &'static str {
@@ -111,11 +118,13 @@ impl FilterOp {
             FilterOp::Lte => "<=",
             FilterOp::Like => "LIKE",
             FilterOp::Ilike => "ILIKE",
+            FilterOp::In(_) => "IN",
         }
     }
 
     /// Trailing clause after the `$n` placeholder: pattern operators pin
     /// `ESCAPE '\'` (backslash literal under standard-conforming strings).
+    /// `IN` lists render inline instead (see the planner) and take `""`.
     fn suffix(self) -> &'static str {
         match self {
             FilterOp::Like | FilterOp::Ilike => " ESCAPE '\\'",
@@ -125,9 +134,11 @@ impl FilterOp {
 }
 
 /// Parse operator text at the API boundary. Accepts exactly
-/// `eq | neq | gt | gte | lt | lte | like | ilike` (canonical lowercase);
-/// anything else — `=`, uppercase, trailing spaces, injected SQL —
-/// returns `None` (fail closed). Values never pass through here at all.
+/// `eq | neq | gt | gte | lt | lte | like | ilike | in` (canonical
+/// lowercase); anything else — `=`, uppercase, trailing spaces, injected
+/// SQL — returns `None` (fail closed). A bare `in` plans a single-element
+/// list; wider lists come from the typed constructors, never from text.
+/// Values never pass through here at all.
 pub fn parse_filter_op(text: &str) -> Option<FilterOp> {
     match text {
         "eq" => Some(FilterOp::Eq),
@@ -138,6 +149,7 @@ pub fn parse_filter_op(text: &str) -> Option<FilterOp> {
         "lte" => Some(FilterOp::Lte),
         "like" => Some(FilterOp::Like),
         "ilike" => Some(FilterOp::Ilike),
+        "in" => Some(FilterOp::In(1)),
         _ => None,
     }
 }
@@ -245,8 +257,9 @@ pub fn plan_select(
 /// - 0..=[`MAX_FILTERS`] conjuncts, joined with `AND`;
 /// - each filter column passes [`check_column`];
 /// - each conjunct renders as `"col" <op> $n` with `$n` numbered from `$1`
-///   left to right; `param_count` equals the conjunct count so the executor
-///   binds exactly the values the plan declares — no more, no fewer.
+///   left to right (`IN` lists take consecutive numbers); `param_count`
+///   equals the total bound values so the executor binds exactly what the
+///   plan declares — no more, no fewer.
 pub fn plan_select_where(
     table: &str,
     columns: &[&str],
@@ -310,6 +323,14 @@ pub fn plan_select_full(
     }
     for f in filters {
         check_column(f.column, schema.columns)?;
+        // Arity lives on the operator: only `IN` carries a count, and it
+        // must be a real list (empty lists match nothing-or-everything by
+        // dialect — refused outright instead of guessed).
+        if let FilterOp::In(count) = f.op {
+            if count == 0 || count > MAX_IN_LIST {
+                return Err(PlanError::BadInList);
+            }
+        }
     }
     if order.len() > MAX_SORT_KEYS {
         return Err(PlanError::TooManySortKeys);
@@ -343,6 +364,9 @@ pub fn plan_select_full(
     sql.push('"');
     if !filters.is_empty() {
         sql.push_str(" WHERE ");
+        // Running placeholder counter: single-value ops consume one,
+        // `IN` lists consume their whole count consecutively.
+        let mut next_param = 1usize;
         for (i, f) in filters.iter().enumerate() {
             if i > 0 {
                 sql.push_str(" AND ");
@@ -351,11 +375,33 @@ pub fn plan_select_full(
             sql.push_str(f.column);
             sql.push_str("\" ");
             sql.push_str(f.op.sql());
-            sql.push_str(" $");
-            sql.push_str(&(i + 1).to_string());
-            sql.push_str(f.op.suffix());
+            if let FilterOp::In(count) = f.op {
+                sql.push_str(" (");
+                for k in 0..count {
+                    if k > 0 {
+                        sql.push_str(", ");
+                    }
+                    sql.push('$');
+                    sql.push_str(&(next_param + k).to_string());
+                }
+                sql.push(')');
+                next_param += count;
+            } else {
+                sql.push_str(" $");
+                sql.push_str(&next_param.to_string());
+                sql.push_str(f.op.suffix());
+                next_param += 1;
+            }
         }
     }
+    // Total filter params (keyset seeks bind right after them).
+    let filter_params: usize = filters
+        .iter()
+        .map(|f| match f.op {
+            FilterOp::In(count) => count,
+            _ => 1,
+        })
+        .sum();
     if let Some(bound) = keyset {
         // First sort key exists here (coupling checked above): its direction
         // picks the seek operator. The value binds to the next placeholder.
@@ -374,7 +420,7 @@ pub fn plan_select_full(
         sql.push_str("\" ");
         sql.push_str(seek_op);
         sql.push_str(" $");
-        sql.push_str(&(filters.len() + 1).to_string());
+        sql.push_str(&(filter_params + 1).to_string());
     }
     if !order.is_empty() {
         sql.push_str(" ORDER BY ");
@@ -392,7 +438,7 @@ pub fn plan_select_full(
     sql.push_str(&limit.to_string());
     Ok(PlannedQuery {
         sql,
-        param_count: filters.len() + usize::from(keyset.is_some()),
+        param_count: filter_params + usize::from(keyset.is_some()),
     })
 }
 
@@ -589,6 +635,7 @@ mod tests {
         assert_eq!(parse_filter_op("lte"), Some(FilterOp::Lte));
         assert_eq!(parse_filter_op("like"), Some(FilterOp::Like));
         assert_eq!(parse_filter_op("ilike"), Some(FilterOp::Ilike));
+        assert_eq!(parse_filter_op("in"), Some(FilterOp::In(1)));
         // Symbols, SQL words, case variants, padding, injection — all None.
         // Operator text can never become SQL: rendering reads the enum only.
         for bad in [
@@ -597,6 +644,7 @@ mod tests {
             "==",
             "LIKE",
             "ILIKE",
+            "IN",
             "EQ",
             "Eq",
             "eq ",
@@ -670,6 +718,96 @@ mod tests {
             plan_select_where("users", &["id"], &too_many, &tables, &cols, 10),
             Err(PlanError::TooManyFilters)
         );
+    }
+
+    #[test]
+    fn fr_api_003__in_list_numbering_is_consecutive() {
+        let (tables, cols) = schema();
+        let filters = [
+            Filter {
+                column: "name",
+                op: FilterOp::Eq,
+            },
+            Filter {
+                column: "id",
+                op: FilterOp::In(3),
+            },
+            Filter {
+                column: "email",
+                op: FilterOp::Like,
+            },
+        ];
+        let q = plan_select_where("users", &["id"], &filters, &tables, &cols, 10)
+            .expect("valid in plan");
+        assert_eq!(
+            q.sql,
+            "SELECT \"id\" FROM \"users\" WHERE \"name\" = $1 AND \"id\" IN ($2, $3, $4) AND \"email\" LIKE $5 ESCAPE '\\' LIMIT 10",
+            "{q:?}"
+        );
+        assert_eq!(q.param_count, 5);
+    }
+
+    #[test]
+    fn fr_api_003__in_list_bounds_rejected() {
+        let (tables, cols) = schema();
+        let empty = [Filter {
+            column: "id",
+            op: FilterOp::In(0),
+        }];
+        assert_eq!(
+            plan_select_where("users", &["id"], &empty, &tables, &cols, 10),
+            Err(PlanError::BadInList)
+        );
+        let huge = [Filter {
+            column: "id",
+            op: FilterOp::In(MAX_IN_LIST + 1),
+        }];
+        assert_eq!(
+            plan_select_where("users", &["id"], &huge, &tables, &cols, 10),
+            Err(PlanError::BadInList)
+        );
+        let maxed = [Filter {
+            column: "id",
+            op: FilterOp::In(MAX_IN_LIST),
+        }];
+        let q = plan_select_where("users", &["id"], &maxed, &tables, &cols, 10)
+            .expect("boundary list valid");
+        assert_eq!(q.param_count, MAX_IN_LIST);
+    }
+
+    #[test]
+    fn fr_api_003__keyset_binds_after_in_list() {
+        let (tables, cols) = schema();
+        let filters = [Filter {
+            column: "name",
+            op: FilterOp::In(2),
+        }];
+        let order = [SortKey {
+            column: "id",
+            dir: SortDir::Asc,
+        }];
+        let keyset = Some(KeysetBound { column: "id" });
+        // Keyset binds after ALL filter params (here $3), not after the
+        // filter count ($2) — numbering follows values, not conjuncts.
+        let via_full = plan_select_full(
+            "users",
+            &["id"],
+            &filters,
+            &order,
+            keyset,
+            &Schema {
+                tables: &tables,
+                columns: &cols,
+            },
+            10,
+        )
+        .expect("seek after in-list ok");
+        assert_eq!(
+            via_full.sql,
+            "SELECT \"id\" FROM \"users\" WHERE \"name\" IN ($1, $2) AND \"id\" > $3 ORDER BY \"id\" ASC LIMIT 10",
+            "{via_full:?}"
+        );
+        assert_eq!(via_full.param_count, 3);
     }
 
     #[test]

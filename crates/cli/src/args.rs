@@ -14,6 +14,7 @@ pub enum Command {
     Version,
     Init { dir: Option<String> },
     Status { dir: Option<String> },
+    MigratePlan { dir: Option<String> },
 }
 
 /// Parsed invocation: global flags plus one command.
@@ -50,7 +51,8 @@ impl std::error::Error for ParseError {}
 
 /// Parse `argv` (including the program name at index 0).
 /// Flags (`--json`, `--help`/`-h`, `--version`/`-V`) precede one command;
-/// `init`/`status` take at most one positional directory.
+/// `init`/`status` take at most one positional directory; `migrate` takes
+/// exactly one verb (`plan`) plus at most one directory.
 pub fn parse(argv: &[String]) -> Result<Options, ParseError> {
     let rest = argv.get(1..).ok_or(ParseError::Usage)?;
     if rest.len() > MAX_ARGS {
@@ -88,17 +90,35 @@ pub fn parse(argv: &[String]) -> Result<Options, ParseError> {
     if name.starts_with('-') {
         return Err(ParseError::UnknownCommand);
     }
-    let dir = match positionals {
-        [] => None,
-        [only] => Some((*only).to_string()),
-        _ => return Err(ParseError::BadArity),
-    };
     let command = match *name {
-        "init" => Command::Init { dir },
-        "status" => Command::Status { dir },
+        "init" => Command::Init {
+            dir: single_dir(positionals)?,
+        },
+        "status" => Command::Status {
+            dir: single_dir(positionals)?,
+        },
+        "migrate" => match positionals {
+            // Only `plan` exists: `apply`/others fail closed as unknown,
+            // never as stubs that pretend to migrate.
+            ["plan"] => Command::MigratePlan { dir: None },
+            ["plan", target] => Command::MigratePlan {
+                dir: Some((*target).to_string()),
+            },
+            [_verb] => return Err(ParseError::UnknownCommand),
+            _ => return Err(ParseError::BadArity),
+        },
         _ => return Err(ParseError::UnknownCommand),
     };
     Ok(Options { json, command })
+}
+
+/// At most one positional directory (`init`/`status` shape).
+fn single_dir(positionals: &[&str]) -> Result<Option<String>, ParseError> {
+    match positionals {
+        [] => Ok(None),
+        [only] => Ok(Some((*only).to_string())),
+        _ => Err(ParseError::BadArity),
+    }
 }
 
 #[cfg(test)]
@@ -176,6 +196,37 @@ mod tests {
         let mut full = vec!["kestrel".to_string()];
         full.extend(many);
         assert_eq!(parse(&full), Err(ParseError::Usage));
+    }
+
+    #[test]
+    fn fr_db_005__migrate_plan_parses_only_plan_verb() {
+        assert_eq!(
+            parse(&argv(&["migrate", "plan"])),
+            Ok(Options {
+                json: false,
+                command: Command::MigratePlan { dir: None },
+            })
+        );
+        assert_eq!(
+            parse(&argv(&["--json", "migrate", "plan", "db"])),
+            Ok(Options {
+                json: true,
+                command: Command::MigratePlan {
+                    dir: Some("db".to_string()),
+                },
+            })
+        );
+        // Bare `migrate` and over-long forms are arity errors; unbuilt
+        // verbs (`apply`) are unknown — never stubs.
+        assert_eq!(parse(&argv(&["migrate"])), Err(ParseError::BadArity));
+        assert_eq!(
+            parse(&argv(&["migrate", "apply"])),
+            Err(ParseError::UnknownCommand)
+        );
+        assert_eq!(
+            parse(&argv(&["migrate", "plan", "a", "b"])),
+            Err(ParseError::BadArity)
+        );
     }
 
     #[test]

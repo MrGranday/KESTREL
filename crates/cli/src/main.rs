@@ -39,12 +39,17 @@ fn run(options: args::Options) -> i32 {
             print_version(options.json);
             return 0;
         }
-        args::Command::Init { dir } => commands::init(&dir),
-        args::Command::Status { dir } => commands::status(&dir),
+        args::Command::Init { dir } => commands::init(&dir).map(Outcome::Report),
+        args::Command::Status { dir } => commands::status(&dir).map(Outcome::Report),
+        args::Command::MigratePlan { dir } => commands::migrate_plan(&dir).map(Outcome::Plan),
     };
     match outcome {
-        Ok(report) => {
+        Ok(Outcome::Report(report)) => {
             print_report(&report, options.json);
+            0
+        }
+        Ok(Outcome::Plan(plan)) => {
+            print_plan(&plan, options.json);
             0
         }
         Err(error) => {
@@ -54,10 +59,17 @@ fn run(options: args::Options) -> i32 {
     }
 }
 
+/// The two printable successes. Kept distinct (not one struct) so a
+/// `status` report can never be mistaken for a migration plan.
+enum Outcome {
+    Report(commands::Report),
+    Plan(commands::PlanReport),
+}
+
 fn print_help(json: bool) {
     if json {
         println!(
-            "{{\"ok\":true,\"commands\":[\"init\",\"status\"],\"flags\":[\"--json\",\"--help\",\"--version\"]}}"
+            "{{\"ok\":true,\"commands\":[\"init\",\"status\",\"migrate plan\"],\"flags\":[\"--json\",\"--help\",\"--version\"]}}"
         );
     } else {
         println!("kestrel — project CLI (scaffold)");
@@ -65,8 +77,9 @@ fn print_help(json: bool) {
         println!("Usage: kestrel [--json] <command>");
         println!();
         println!("Commands:");
-        println!("  init [dir]    Create a project directory with kestrel.json");
-        println!("  status [dir]  Show project status from kestrel.json");
+        println!("  init [dir]            Create a project directory with kestrel.json");
+        println!("  status [dir]          Show project status from kestrel.json");
+        println!("  migrate plan [dir]    Dry-run migration manifest + risk report");
         println!();
         println!("Flags:");
         println!("  --json     Machine-readable output");
@@ -94,6 +107,48 @@ fn print_report(report: &commands::Report, json: bool) {
     } else {
         println!("project: {}", report.project);
         println!("status: {}", report.detail);
+    }
+}
+
+/// Render a migration plan. All interpolated values are envelope-safe by
+/// construction: filenames passed manifest validation (gated charset),
+/// reasons are static lib text, the rest are numbers.
+fn print_plan(plan: &commands::PlanReport, json: bool) {
+    if json {
+        let mut out = format!(
+            "{{\"ok\":true,\"files\":{},\"skipped\":{},\"dangers\":{},\"cautions\":{}",
+            plan.files, plan.skipped, plan.dangers, plan.cautions
+        );
+        out.push_str(",\"gaps\":[");
+        for (i, gap) in plan.gaps.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str(&gap.to_string());
+        }
+        out.push_str("],\"findings\":[");
+        for (i, finding) in plan.findings.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str(&format!(
+                "{{\"file\":\"{}\",\"level\":\"{}\",\"reason\":\"{}\"}}",
+                finding.file, finding.level, finding.reason
+            ));
+        }
+        out.push_str("]}");
+        println!("{out}");
+    } else {
+        println!("migrations: {} (skipped {})", plan.files, plan.skipped);
+        if plan.gaps.is_empty() {
+            println!("gaps: none");
+        } else {
+            println!("gaps: {:?}", plan.gaps);
+        }
+        println!("dangers: {} cautions: {}", plan.dangers, plan.cautions);
+        for finding in &plan.findings {
+            println!("[{}] {}: {}", finding.level, finding.file, finding.reason);
+        }
     }
 }
 

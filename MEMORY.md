@@ -95,6 +95,7 @@ Entry format:
 
 
 - [2026-10-13] [CI] Second green run on `task/P1-E03-T01-browser-guard`: 401 matrix + all prior suites pass (relayed). Push-to-verify loop holding for Rust. - Source: human-relayed CI result 2026-10-13 - Confidence: reported
+- [2026-10-15] [READ-TIMEOUT-FIX] First RED CI on `task/P1-E03-T01-read-timeout` (`cargo test --workspace` on windows-latest): (1) health loopback test deadlocked — `handle_stream` writes but never closes, so client `read_to_end` waited for EOF until its 5s timeout and `.expect` panicked; fix mirrors production (`connection: close` → accept-loop drops `stream`): `drop(server)` before client read. (2) Bare `drop(client)` can surface as RST/EconnReset on Windows instead of a 0-byte FIN read; fix: `shutdown(Write)` first, then drop. Rule re-learned the hard way (AGENT.md §2.2, TESTING.md §7): `cargo check/clippy` prove compilation ONLY — never claim tests pass without executing them; socket tests must own connection teardown explicitly and be deterministic on Windows. — Source: code re-read 2026-10-15 + pending CI re-run — Confidence: inferred (no local linker; CI decides)
 
 ## 6. Open questions / NEEDS-VERIFICATION
 | ID | Question | Blocks | Owner | Status |

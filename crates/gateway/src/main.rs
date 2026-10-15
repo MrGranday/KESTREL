@@ -335,6 +335,11 @@ mod tests {
             .expect("client write");
         let mut limiter = test_limiter();
         handle_stream(&mut server, &mut limiter, READ_TIMEOUT).expect("serve health");
+        // Production closes the connection after each response
+        // (`connection: close`: the accept-loop drops `stream`). Drop the
+        // server side here so the client's `read_to_end` sees EOF instead
+        // of blocking until its read timeout.
+        drop(server);
         let mut resp = Vec::new();
         client.read_to_end(&mut resp).expect("client read");
         let text = String::from_utf8_lossy(&resp);
@@ -346,10 +351,16 @@ mod tests {
     #[test]
     fn sec_code_07__client_gone_away_returns_ok_without_response() {
         let (client, mut server) = loopback_pair();
+        // Graceful FIN (not RST): `shutdown(Write)` sends FIN with no data,
+        // so the server's `read` deterministically returns 0 bytes on every
+        // platform. A bare `drop` may surface as RST/EconnReset on Windows.
+        client
+            .shutdown(std::net::Shutdown::Write)
+            .expect("client shutdown write");
         drop(client);
         let mut limiter = test_limiter();
-        // FIN from the client reads as zero bytes: not an error, no panic,
-        // no response attempted — the loop just moves on.
+        // Zero-byte read: not an error, no panic, no response attempted —
+        // the loop just moves on.
         handle_stream(&mut server, &mut limiter, READ_TIMEOUT).expect("gone away is Ok");
     }
 

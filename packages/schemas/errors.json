@@ -80,6 +80,60 @@
       "message": "Unexpected response from the server.",
       "retryable": false,
       "docs": "https://docs.example.com/errors/client_bad_response"
+    },
+    {
+      "code": "control.bad_request",
+      "message": "Invalid request.",
+      "retryable": false,
+      "docs": "https://docs.example.com/errors/control_bad_request"
+    },
+    {
+      "code": "control.not_found",
+      "message": "Route not found.",
+      "retryable": false,
+      "docs": "https://docs.example.com/errors/control_not_found"
+    },
+    {
+      "code": "control.not_implemented",
+      "message": "Not implemented yet.",
+      "retryable": false,
+      "docs": "https://docs.example.com/errors/control_not_implemented"
+    },
+    {
+      "code": "cli.already_initialized",
+      "message": "Already initialized.",
+      "retryable": false,
+      "docs": "https://docs.example.com/errors/cli_already_initialized"
+    },
+    {
+      "code": "cli.not_initialized",
+      "message": "Not initialized.",
+      "retryable": false,
+      "docs": "https://docs.example.com/errors/cli_not_initialized"
+    },
+    {
+      "code": "cli.bad_name",
+      "message": "Invalid project name.",
+      "retryable": false,
+      "docs": "https://docs.example.com/errors/cli_bad_name"
+    },
+    {
+      "code": "cli.bad_config",
+      "message": "Config is missing or unrecognized.",
+      "retryable": false,
+      "docs": "https://docs.example.com/errors/cli_bad_config"
+    },
+    {
+      "code": "cli.io_error",
+      "message": "Filesystem error.",
+      "retryable": false,
+      "docs": "https://docs.example.com/errors/cli_io_error"
+    },
+    {
+      "code": "cli.migrate_error",
+      "message": "Migration planning failed.",
+      "retryable": false,
+      "docs": "https://docs.example.com/errors/cli_migrate_error"
     }
   ]
 }

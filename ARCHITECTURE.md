@@ -224,6 +224,7 @@ OpenTelemetry traces/metrics/logs in every service; structured JSON logs with re
 | 2026-10-13 | GATEWAY-401 | Secret-from-browser → 401 `auth.invalid_credentials` wired in gateway (SRS §19.2 defence-in-depth; health stays public). Compile-verified; tests pending CI. UNCOMMITTED. |
 | 2026-10-13 | CI-GREEN-2 | Second green run (browser-guard branch): 401 matrix + all suites pass (relayed). Push-to-verify loop holding. UNCOMMITTED docs. |
 | 2026-10-13 | RATE-LIMITS | Gateway token bucket (100 burst/10rps per IP, deny-when-full, health exempt) + 429 `gateway.rate_limited` (retryable) with `Retry-After`. Compile-verified; tests pending CI. UNCOMMITTED. |
+| 2026-10-15 | READ-TIMEOUT | Gateway `handle_stream` extraction: 10s read timeout (slowloris) + 10s write timeout (slow-consumer) + 8k bounded read + empty-read early-Ok; 3 loopback tests (health 200, gone-away Ok, 100ms timeout errs). `cargo fmt/check/clippy` green; test execution pending CI (no local linker). UNCOMMITTED on `task/P1-E03-T01-read-timeout`. |
 
 ## 16. Glossary
 Control plane, data plane, Tier S/D/E, RLS, JWKS, LSN, PITR, outbox, idempotency key, App Plan, Time Machine, Safety Score, MCP — see SRS Appendix D. Add any new term here when first used.

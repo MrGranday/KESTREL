@@ -133,28 +133,61 @@ fn main() {
             Ok(s) => s,
             Err(_) => continue,
         };
-        let mut buf = [0u8; 8192];
-        let n = stream.read(&mut buf).unwrap_or(0);
-        let req = String::from_utf8_lossy(&buf[..n]);
-        let path = req
-            .lines()
-            .next()
-            .and_then(|l| l.split_whitespace().nth(1))
-            .unwrap_or("/");
-        let request_id = new_request_id();
-        let api_key = header_value(&req, "apikey");
-        let user_agent = header_value(&req, "user-agent");
-        // Peer addresses that cannot be read share one fallback bucket:
-        // still bounded, never a bypass, never a global outage.
-        let peer = stream
-            .peer_addr()
-            .map(|addr| addr.ip().to_string())
-            .unwrap_or_else(|_| "unknown-peer".to_string());
-        let rate_ok = limiter.check(&peer, std::time::Instant::now());
-        let (status, body, retry_after) = respond(path, api_key, user_agent, rate_ok, &request_id);
-        let resp = response_text(status, &body, &request_id, retry_after);
-        let _ = stream.write_all(resp.as_bytes());
+        // A failed connection never takes down the loop (fail closed).
+        let _ = handle_stream(&mut stream, &mut limiter, READ_TIMEOUT);
     }
+}
+
+/// How long a client may take to send its request before the connection is
+/// closed (slowloris protection, SEC-CODE-07). Scaffold value; tuned by
+/// load validation later (SRS §12).
+const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// How long a stalled client gets for us to write the response before the
+/// connection is closed (slow-consumer protection, SEC-CODE-07). Same
+/// scaffold value as [`READ_TIMEOUT`].
+const WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Hard cap on bytes read per request (SEC-CODE-07). Truncation fails
+/// closed: a cut-off key parses as malformed → 400, a cut-off path → 404.
+/// A first-class 413 arrives with the Data API work (new error code).
+const MAX_REQUEST_BYTES: usize = 8192;
+
+/// Serve one connection: bounded read → route → respond → write.
+/// Returns the I/O outcome so tests (and future metrics) can observe it.
+/// A `Ok(())` with zero bytes read means the client went away; the loop
+/// simply moves on (fail closed, never a panic, never a bypass).
+fn handle_stream(
+    stream: &mut std::net::TcpStream,
+    limiter: &mut limits::Limiter,
+    read_timeout: std::time::Duration,
+) -> std::io::Result<()> {
+    stream.set_read_timeout(Some(read_timeout))?;
+    stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
+    let mut buf = [0u8; MAX_REQUEST_BYTES];
+    let n = stream.read(&mut buf)?;
+    if n == 0 {
+        return Ok(());
+    }
+    let req = String::from_utf8_lossy(&buf[..n]);
+    let path = req
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .unwrap_or("/");
+    let request_id = new_request_id();
+    let api_key = header_value(&req, "apikey");
+    let user_agent = header_value(&req, "user-agent");
+    // Peer addresses that cannot be read share one fallback bucket:
+    // still bounded, never a bypass, never a global outage.
+    let peer = stream
+        .peer_addr()
+        .map(|addr| addr.ip().to_string())
+        .unwrap_or_else(|_| "unknown-peer".to_string());
+    let rate_ok = limiter.check(&peer, std::time::Instant::now());
+    let (status, body, retry_after) = respond(path, api_key, user_agent, rate_ok, &request_id);
+    let resp = response_text(status, &body, &request_id, retry_after);
+    stream.write_all(resp.as_bytes())
 }
 
 #[cfg(test)]
@@ -276,5 +309,67 @@ mod tests {
         let limited = response_text("429 Too Many Requests", "{}", "req_2", Some(1));
         assert!(limited.contains("retry-after: 1"), "{limited}");
         assert!(limited.contains("x-request-id: req_2"), "{limited}");
+    }
+
+    fn test_limiter() -> limits::Limiter {
+        limits::Limiter::new(limits::LimitConfig::new(100, 10).expect("test limits valid"))
+    }
+
+    fn loopback_pair() -> (std::net::TcpStream, std::net::TcpStream) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback for test");
+        let addr = listener.local_addr().expect("loopback addr");
+        let client = std::net::TcpStream::connect(addr).expect("connect loopback");
+        let (server, _) = listener.accept().expect("accept loopback");
+        (client, server)
+    }
+
+    #[test]
+    fn sec_code_07__health_loopback_serves_200_with_request_id() {
+        use std::io::{Read, Write};
+        let (mut client, mut server) = loopback_pair();
+        client
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .expect("client timeout");
+        client
+            .write_all(b"GET /health HTTP/1.1\r\nHost: h\r\n\r\n")
+            .expect("client write");
+        let mut limiter = test_limiter();
+        handle_stream(&mut server, &mut limiter, READ_TIMEOUT).expect("serve health");
+        let mut resp = Vec::new();
+        client.read_to_end(&mut resp).expect("client read");
+        let text = String::from_utf8_lossy(&resp);
+        assert!(text.contains("200 OK"), "{text}");
+        assert!(text.contains("x-request-id: req_"), "{text}");
+        assert!(text.contains("\"status\":\"ok\""), "{text}");
+    }
+
+    #[test]
+    fn sec_code_07__client_gone_away_returns_ok_without_response() {
+        let (client, mut server) = loopback_pair();
+        drop(client);
+        let mut limiter = test_limiter();
+        // FIN from the client reads as zero bytes: not an error, no panic,
+        // no response attempted — the loop just moves on.
+        handle_stream(&mut server, &mut limiter, READ_TIMEOUT).expect("gone away is Ok");
+    }
+
+    #[test]
+    fn sec_code_07__slow_client_hits_read_timeout_fail_closed() {
+        let (_client, mut server) = loopback_pair();
+        // Client sends nothing: the server must stop waiting (slowloris
+        // protection) instead of holding the connection forever.
+        let mut limiter = test_limiter();
+        let start = std::time::Instant::now();
+        let outcome = handle_stream(
+            &mut server,
+            &mut limiter,
+            std::time::Duration::from_millis(100),
+        );
+        assert!(outcome.is_err(), "expected timeout error, got {outcome:?}");
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "timed out too slowly: {:?}",
+            start.elapsed()
+        );
     }
 }

@@ -46,7 +46,7 @@ const query = client
   .build(); // validated descriptor; unknown columns do not typecheck
 ```
 
-Bounds mirror the server planner (`crates/data-api`): lowercase identifiers, 64 columns, 16 filters, 4 sort keys, limit 1..1000, `in` lists of 1..100 values, keyset anchored to the first sort key. Values stay opaque (never rendered into strings client-side). Column names are canonical lowercase — matching Postgres and the server gate.
+Bounds mirror the server planner (`crates/data-api`): lowercase identifiers, 64 columns, 16 filters, 4 sort keys, limit 1..1000, `in` lists of 1..100 values, `IS NULL` tests that bind nothing, keyset anchored to the first sort key. Values stay opaque (never rendered into strings client-side). Column names are canonical lowercase — matching Postgres and the server gate.
 
 Every response carries a request ID (`x-request-id`); every error is a `KestrelSdkError` with `{ code, message, requestId, retryable }` per SRS §11.4.
 

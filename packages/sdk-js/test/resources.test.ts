@@ -122,6 +122,32 @@ await describe("typed select builder (FR-DX-002)", async () => {
     });
   });
 
+  await it("fr_dx_002__null_tests_bind_nothing", () => {
+    const descriptor = client()
+      .from<Doc>(schema())
+      .select("id")
+      .whereNull("title")
+      .whereNotNull("id")
+      .build();
+    assert.deepEqual(descriptor.filters, [
+      { column: "title", op: "isnull", value: null },
+      { column: "id", op: "isnotnull", value: null },
+    ]);
+    // Nulls through the generic door are refused: no silent `= NULL`.
+    assert.throws(
+      () => client().from<Doc>(schema()).select("id").where("id", "isnull", null),
+      /client\.invalid_config/,
+    );
+    assert.throws(
+      () =>
+        client()
+          .from<Doc>(schema())
+          .select("id")
+          .whereNull("nope" as never),
+      /client\.invalid_config/,
+    );
+  });
+
   await it("fr_dx_002__empty_select_and_limit_bounds_rejected", () => {
     assert.throws(() => client().from<Doc>(schema()).limit(10).build(), /client\.invalid_config/);
     for (const bad of [0, -1, 1001, 1.5, Number.NaN]) {

@@ -1,4 +1,4 @@
-﻿﻿# MEMORY.md — Project Memory (read at every session start, update at every task end)
+﻿# MEMORY.md — Project Memory (read at every session start, update at every task end)
 
 > Purpose: give the AI developer reliable, durable context across sessions so it does not re-guess, re-invent, or contradict earlier decisions.
 > Rule: write only **facts you verified** (with source + date), **decisions** (with reason), **gotchas**, and **open questions**. Never write guesses as facts.
@@ -19,6 +19,7 @@ Entry format:
 ## 1. Project snapshot (update when it changes)
 - Current phase: 1 (Core MVP) — see `docs/phases/PHASE-1.md`
 - Last completed task: pgTAP emit (escape-correct, plan-count invariant, 14 linter tests green, UNCOMMITTED on `task/P1-E05-T03-pgtap-emit`) - next: commit on approval
+- [2026-10-15] [DATA-API-SCAFFOLD] On `task/P1-E03-T02-data-api-scaffold` (branched from origin/main): new `crates/data-api` lib crate (std-only, `forbid(unsafe_code)`), pure `plan_select` — allow-list + charset gate + single-statement + bounds; 7 tests written (happy-path SQL, unknown table/column, injection matrix, column/limit bounds, error value-freedom, charset matrix). `cargo fmt/clippy -D warnings/check` green; `cargo test` execution pending CI (no local linker). P1-E03-T01 remainder (JWT/caps/signed-context) NOT touched — blocked on human crypto decisions per AGENT.md §8. — Source: `cargo check/clippy` output 2026-10-15 — Confidence: verified (compile only)
 - Repo state: remote `origin` = https://github.com/MrGranday/KESTREL.git; Cargo.lock tracked; target/node_modules/.env ignored
 - Primary languages: Rust, TypeScript, SQL (ADR-001 proposed)
 - Source documents: `docs/spec/SRS_v2.1.md` (requirements); `docs/phases/*` (plans)

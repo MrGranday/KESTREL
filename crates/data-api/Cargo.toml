@@ -1,0 +1,12 @@
+[package]
+name = "kestrel-data-api"
+version = "0.1.0"
+edition = "2021"
+description = "Data API planner stub (P1-E03-T02): pure one-statement planner, no DB yet"
+license = "Apache-2.0"
+
+[lib]
+name = "kestrel_data_api"
+path = "src/lib.rs"
+
+[dependencies]

@@ -1,0 +1,189 @@
+#![forbid(unsafe_code)]
+//! Pure argument parsing: `argv` in, [`Options`] out. No I/O, no process
+//! state — every case is a unit test (CODING_STANDARDS.md §1: pure core).
+
+/// Cap on accepted arguments (program name excluded). Anything more fails
+/// closed instead of being scanned (SEC-CODE-07).
+pub const MAX_ARGS: usize = 64;
+
+/// Parsed command. Only implemented commands exist here: anything else is a
+/// [`ParseError::UnknownCommand`], never a stub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    Help,
+    Version,
+    Init { dir: Option<String> },
+    Status { dir: Option<String> },
+}
+
+/// Parsed invocation: global flags plus one command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Options {
+    pub json: bool,
+    pub command: Command,
+}
+
+/// Argument failure. Messages are static text (safe to print anywhere).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParseError {
+    /// No command given, or too many arguments.
+    Usage,
+    /// First non-flag token is not a known command.
+    UnknownCommand,
+    /// A command got the wrong number of positional arguments.
+    BadArity,
+}
+
+impl std::fmt::Display for ParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ParseError::Usage => write!(f, "usage: kestrel [--json] <command> [--help]"),
+            ParseError::UnknownCommand => {
+                write!(f, "unknown command (see: kestrel --help)")
+            }
+            ParseError::BadArity => write!(f, "wrong number of arguments for command"),
+        }
+    }
+}
+
+impl std::error::Error for ParseError {}
+
+/// Parse `argv` (including the program name at index 0).
+/// Flags (`--json`, `--help`/`-h`, `--version`/`-V`) precede one command;
+/// `init`/`status` take at most one positional directory.
+pub fn parse(argv: &[String]) -> Result<Options, ParseError> {
+    let rest = argv.get(1..).ok_or(ParseError::Usage)?;
+    if rest.len() > MAX_ARGS {
+        return Err(ParseError::Usage);
+    }
+    let mut json = false;
+    let mut help = false;
+    let mut version = false;
+    let mut words: Vec<&str> = Vec::new();
+    for arg in rest {
+        match arg.as_str() {
+            "--json" => json = true,
+            "--help" | "-h" => help = true,
+            "--version" | "-V" => version = true,
+            other => words.push(other),
+        }
+    }
+    // Help/version win wherever they appear; `--json` still applies.
+    if help {
+        return Ok(Options {
+            json,
+            command: Command::Help,
+        });
+    }
+    if version {
+        return Ok(Options {
+            json,
+            command: Command::Version,
+        });
+    }
+    let (name, positionals) = match words.split_first() {
+        Some(pair) => pair,
+        None => return Err(ParseError::Usage),
+    };
+    if name.starts_with('-') {
+        return Err(ParseError::UnknownCommand);
+    }
+    let dir = match positionals {
+        [] => None,
+        [only] => Some((*only).to_string()),
+        _ => return Err(ParseError::BadArity),
+    };
+    let command = match *name {
+        "init" => Command::Init { dir },
+        "status" => Command::Status { dir },
+        _ => return Err(ParseError::UnknownCommand),
+    };
+    Ok(Options { json, command })
+}
+
+#[cfg(test)]
+#[allow(non_snake_case)] // TESTING.md §2: test names embed requirement IDs (e.g. `fr_db_003__...`)
+mod tests {
+    use super::*;
+
+    fn argv(words: &[&str]) -> Vec<String> {
+        std::iter::once("kestrel")
+            .chain(words.iter().copied())
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn fr_dx_001__help_and_version_short_circuit() {
+        assert_eq!(
+            parse(&argv(&["--help"])),
+            Ok(Options {
+                json: false,
+                command: Command::Help,
+            })
+        );
+        assert_eq!(
+            parse(&argv(&["-h", "--json"])),
+            Ok(Options {
+                json: true,
+                command: Command::Help,
+            })
+        );
+        assert_eq!(
+            parse(&argv(&["--version"])),
+            Ok(Options {
+                json: false,
+                command: Command::Version,
+            })
+        );
+        assert_eq!(
+            parse(&argv(&["-V"])),
+            Ok(Options {
+                json: false,
+                command: Command::Version,
+            })
+        );
+    }
+
+    #[test]
+    fn fr_dx_001__init_and_status_with_optional_dir() {
+        assert_eq!(
+            parse(&argv(&["init"])),
+            Ok(Options {
+                json: false,
+                command: Command::Init { dir: None },
+            })
+        );
+        assert_eq!(
+            parse(&argv(&["--json", "status", "mydir"])),
+            Ok(Options {
+                json: true,
+                command: Command::Status {
+                    dir: Some("mydir".to_string()),
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn fr_dx_001__unknown_missing_and_extra_args_fail_closed() {
+        assert_eq!(parse(&argv(&[])), Err(ParseError::Usage));
+        assert_eq!(parse(&argv(&["deploy"])), Err(ParseError::UnknownCommand));
+        assert_eq!(parse(&argv(&["login"])), Err(ParseError::UnknownCommand));
+        assert_eq!(parse(&argv(&["--bogus"])), Err(ParseError::UnknownCommand));
+        assert_eq!(parse(&argv(&["init", "a", "b"])), Err(ParseError::BadArity));
+        let many = vec!["x".to_string(); MAX_ARGS + 1];
+        let mut full = vec!["kestrel".to_string()];
+        full.extend(many);
+        assert_eq!(parse(&full), Err(ParseError::Usage));
+    }
+
+    #[test]
+    fn sec_code_08__parse_errors_are_static_text() {
+        // Error text never echoes argv: hostile input cannot reach output.
+        let hostile = "init; rm -rf / --json $(evil)";
+        let err = parse(&argv(&[hostile])).unwrap_err();
+        assert_eq!(err, ParseError::UnknownCommand);
+        assert!(!format!("{err}").contains("rm"));
+    }
+}

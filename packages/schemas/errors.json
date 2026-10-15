@@ -22,6 +22,12 @@
       "docs": "https://docs.example.com/errors/gateway_bad_request"
     },
     {
+      "code": "gateway.payload_too_large",
+      "message": "Request exceeds the size limit.",
+      "retryable": false,
+      "docs": "https://docs.example.com/errors/gateway_payload_too_large"
+    },
+    {
       "code": "gateway.rate_limited",
       "message": "Too many requests.",
       "retryable": true,

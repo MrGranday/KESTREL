@@ -32,6 +32,16 @@ fn bad_request_body(request_id: &str) -> String {
     KestrelError::new("gateway.bad_request", "Invalid request.", request_id, false).to_json_body()
 }
 
+fn payload_too_large_body(request_id: &str) -> String {
+    KestrelError::new(
+        "gateway.payload_too_large",
+        "Request exceeds the size limit.",
+        request_id,
+        false,
+    )
+    .to_json_body()
+}
+
 fn unauthorized_body(request_id: &str) -> String {
     KestrelError::new(
         "auth.invalid_credentials",
@@ -181,10 +191,19 @@ const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// scaffold value as [`READ_TIMEOUT`].
 const WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Hard cap on bytes read per request (SEC-CODE-07). Truncation fails
-/// closed: a cut-off key parses as malformed → 400, a cut-off path → 404.
-/// A first-class 413 arrives with the Data API work (new error code).
+/// Hard cap on bytes read per request (SEC-CODE-07). A buffer filled
+/// without a header terminator means the headers alone exceed the cap →
+/// 413 `gateway.payload_too_large` (fail closed, no truncation guessing).
+/// Requests that fit but arrive in pieces are a known scaffold limitation
+/// (single read); the terminator rule only fires on a FULL buffer.
 const MAX_REQUEST_BYTES: usize = 8192;
+
+/// True when `buf` holds the end of the HTTP headers (`\r\n\r\n` or bare
+/// `\n\n`). Byte-level on purpose: runs before any UTF-8 decoding, so
+/// hostile bytes cannot confuse it. Pure: fully unit-testable.
+fn is_headers_complete(buf: &[u8]) -> bool {
+    buf.windows(4).any(|w| w == b"\r\n\r\n") || buf.windows(2).any(|w| w == b"\n\n")
+}
 
 /// Serve one connection: bounded read → route → respond → write.
 /// Returns the I/O outcome so tests (and future metrics) can observe it.
@@ -204,6 +223,13 @@ fn handle_stream(
     }
     let req = String::from_utf8_lossy(&buf[..n]);
     let request_id = new_request_id();
+    // Full buffer with no header terminator: the headers alone exceed the
+    // cap. Reject explicitly (413) instead of parsing a truncated prefix.
+    if n == MAX_REQUEST_BYTES && !is_headers_complete(&buf[..n]) {
+        let body = payload_too_large_body(&request_id);
+        let resp = response_text("413 Payload Too Large", &body, &request_id, None);
+        return stream.write_all(resp.as_bytes());
+    }
     // Malformed request lines fail closed before routing, keys, or limits:
     // no method smuggling past health, no version confusion downstream.
     let Some((_method, path)) = parse_request_line(&req) else {
@@ -484,5 +510,37 @@ mod tests {
         let text = roundtrip(b"POST /health HTTP/1.1\r\nHost: h\r\n\r\n");
         assert!(text.contains("200 OK"), "{text}");
         assert!(text.contains("\"status\":\"ok\""), "{text}");
+    }
+
+    #[test]
+    fn sec_code_07__header_terminator_matrix() {
+        assert!(is_headers_complete(b"GET / HTTP/1.1\r\n\r\n"));
+        assert!(is_headers_complete(b"GET / HTTP/1.1\n\n"));
+        assert!(is_headers_complete(
+            b"GET / HTTP/1.1\r\nHost: h\r\n\r\nbody bytes"
+        ));
+        assert!(!is_headers_complete(b""));
+        assert!(!is_headers_complete(b"GET / HTTP/1.1\r\nHost: h\r\n"));
+        assert!(!is_headers_complete(b"GET / HTTP/1.1\nHost: h\n"));
+        // A lone CR pair or LF pair split across reads is NOT complete.
+        assert!(!is_headers_complete(b"GET / HTTP/1.1\r\n\r"));
+    }
+
+    #[test]
+    fn srs_11_4__payload_too_large_body_is_structured() {
+        let body = payload_too_large_body("req_big");
+        assert!(body.contains("gateway.payload_too_large"), "{body}");
+        assert!(body.contains("req_big"), "{body}");
+        assert!(body.contains("\"retryable\":false"), "{body}");
+    }
+
+    #[test]
+    fn sec_code_07__full_buffer_without_terminator_is_413() {
+        // 8 KiB of header bytes with no blank line: headers alone exceed
+        // the cap. Fail closed with 413, never parse the truncated prefix.
+        let flood = vec![b'A'; MAX_REQUEST_BYTES];
+        let text = roundtrip(&flood);
+        assert!(text.contains("413 Payload Too Large"), "{text}");
+        assert!(text.contains("gateway.payload_too_large"), "{text}");
     }
 }

@@ -16,6 +16,12 @@
       "docs": "https://docs.example.com/errors/gateway_invalid_key"
     },
     {
+      "code": "gateway.bad_request",
+      "message": "Invalid request.",
+      "retryable": false,
+      "docs": "https://docs.example.com/errors/gateway_bad_request"
+    },
+    {
       "code": "gateway.rate_limited",
       "message": "Too many requests.",
       "retryable": true,

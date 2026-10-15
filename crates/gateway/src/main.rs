@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 //! Gateway stub — P1-E01-T01 (SRS §16.3 weeks 4–5), key checks + rate limits P1-E03-T01.
-//! Serves `/health` with `x-request-id`. Unknown routes → 404 structured
+//! Serves `/health` with `x-request-id`. The request line itself is gated
+//! first (listed method + HTTP/1.x, else 400 `gateway.bad_request`).
+//! Unknown routes → 404 structured
 //! error (SRS §11.4); a present-but-malformed `apikey` header → 400
 //! `gateway.invalid_key` (FR-API-013, fail closed); over-limit callers →
 //! 429 `gateway.rate_limited` with `Retry-After` (SEC-CODE-07). No proxying,
@@ -26,6 +28,10 @@ fn invalid_key_body(request_id: &str) -> String {
     KestrelError::new("gateway.invalid_key", "Invalid request.", request_id, false).to_json_body()
 }
 
+fn bad_request_body(request_id: &str) -> String {
+    KestrelError::new("gateway.bad_request", "Invalid request.", request_id, false).to_json_body()
+}
+
 fn unauthorized_body(request_id: &str) -> String {
     KestrelError::new(
         "auth.invalid_credentials",
@@ -44,6 +50,33 @@ fn rate_limited_body(request_id: &str) -> String {
         true,
     )
     .to_json_body()
+}
+
+/// Parse the HTTP request line into `(method, path)`. Returns `None` for
+/// anything malformed: missing line, wrong part count, unlisted method, or
+/// unsupported version. Methods are matched exactly (uppercase canonical —
+/// `get` fails closed); versions are `HTTP/1.0` and `HTTP/1.1` only.
+/// Validation changes nothing about routing yet (every listed method routes
+/// the same in this scaffold) — it only rejects what is not HTTP-shaped
+/// before any other logic runs. Pure: fully unit-testable without sockets.
+fn parse_request_line(request: &str) -> Option<(&str, &str)> {
+    let line = request.lines().next()?;
+    let mut parts = line.split_whitespace();
+    let method = parts.next()?;
+    let path = parts.next()?;
+    let version = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    match method {
+        "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS" => {}
+        _ => return None,
+    }
+    match version {
+        "HTTP/1.0" | "HTTP/1.1" => {}
+        _ => return None,
+    }
+    Some((method, path))
 }
 
 /// Extract the first header value for `name` (case-insensitive) from a raw
@@ -170,12 +203,14 @@ fn handle_stream(
         return Ok(());
     }
     let req = String::from_utf8_lossy(&buf[..n]);
-    let path = req
-        .lines()
-        .next()
-        .and_then(|l| l.split_whitespace().nth(1))
-        .unwrap_or("/");
     let request_id = new_request_id();
+    // Malformed request lines fail closed before routing, keys, or limits:
+    // no method smuggling past health, no version confusion downstream.
+    let Some((_method, path)) = parse_request_line(&req) else {
+        let body = bad_request_body(&request_id);
+        let resp = response_text("400 Bad Request", &body, &request_id, None);
+        return stream.write_all(resp.as_bytes());
+    };
     let api_key = header_value(&req, "apikey");
     let user_agent = header_value(&req, "user-agent");
     // Peer addresses that cannot be read share one fallback bucket:
@@ -382,5 +417,72 @@ mod tests {
             "timed out too slowly: {:?}",
             start.elapsed()
         );
+    }
+
+    #[test]
+    fn fr_api_001__request_line_gate_matrix() {
+        assert_eq!(
+            parse_request_line("GET /health HTTP/1.1\r\nHost: h\r\n\r\n"),
+            Some(("GET", "/health"))
+        );
+        assert_eq!(
+            parse_request_line("POST /v1/x HTTP/1.0\r\n\r\n"),
+            Some(("POST", "/v1/x"))
+        );
+        for bad in [
+            "",
+            "\r\n",
+            "GET",
+            "GET /health",
+            "GET /health HTTP/1.1 extra",
+            "FOO /health HTTP/1.1",
+            "get /health HTTP/1.1",
+            "GET /health HTTP/2.0",
+            "GET /health HTTP/1.2",
+            "GET /health fish",
+            " /health HTTP/1.1",
+        ] {
+            assert_eq!(parse_request_line(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn srs_11_4__bad_request_body_is_structured() {
+        let body = bad_request_body("req_bad");
+        assert!(body.contains("gateway.bad_request"), "{body}");
+        assert!(body.contains("req_bad"), "{body}");
+        assert!(body.contains("\"retryable\":false"), "{body}");
+    }
+
+    /// Full round trip for one raw request: write, serve, close, read.
+    fn roundtrip(raw: &[u8]) -> String {
+        use std::io::{Read, Write};
+        let (mut client, mut server) = loopback_pair();
+        client
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .expect("client timeout");
+        client.write_all(raw).expect("client write");
+        let mut limiter = test_limiter();
+        handle_stream(&mut server, &mut limiter, READ_TIMEOUT).expect("serve");
+        drop(server);
+        let mut resp = Vec::new();
+        client.read_to_end(&mut resp).expect("client read");
+        String::from_utf8_lossy(&resp).into_owned()
+    }
+
+    #[test]
+    fn sec_code_01__method_smuggling_cannot_reach_health() {
+        // `FOO /health` is not HTTP-shaped: 400 before routing, keys, limits.
+        let text = roundtrip(b"FOO /health HTTP/1.1\r\nHost: h\r\n\r\n");
+        assert!(text.contains("400 Bad Request"), "{text}");
+        assert!(text.contains("gateway.bad_request"), "{text}");
+        // Unsupported version: same fail-closed outcome.
+        let text = roundtrip(b"GET /health HTTP/2.0\r\nHost: h\r\n\r\n");
+        assert!(text.contains("400 Bad Request"), "{text}");
+        assert!(text.contains("gateway.bad_request"), "{text}");
+        // Listed methods route exactly as before (health stays public).
+        let text = roundtrip(b"POST /health HTTP/1.1\r\nHost: h\r\n\r\n");
+        assert!(text.contains("200 OK"), "{text}");
+        assert!(text.contains("\"status\":\"ok\""), "{text}");
     }
 }

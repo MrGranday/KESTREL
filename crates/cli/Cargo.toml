@@ -1,0 +1,12 @@
+[package]
+name = "kestrel-cli"
+version = "0.1.0"
+edition = "2021"
+description = "kestrel CLI scaffold (P1-E05-T01): init/status, JSON mode, no auth yet"
+license = "Apache-2.0"
+
+[[bin]]
+name = "kestrel"
+path = "src/main.rs"
+
+[dependencies]

@@ -1,6 +1,6 @@
 # `@kestrel/sdk-js`
 
-TypeScript SDK for Kestrel project APIs. **Partial scaffold (P1-E05-T04):** typed errors + core client only. Typed resource methods arrive with the full task once the Data API contract (P1-E03-T02) exists.
+TypeScript SDK for Kestrel project APIs. **Partial scaffold (P1-E05-T04):** typed errors + core client + typed select builder. `execute()` arrives with the Data API HTTP contract (P1-E03-T02 has planner only).
 
 ## Run / test
 
@@ -28,6 +28,25 @@ const client = createClient({
 
 const { data, requestId } = await client.request("/v1/things");
 ```
+
+Typed selects (validated locally, executed later):
+
+```ts
+interface Doc {
+  readonly id: string;
+  readonly owner_id: string;
+}
+
+const query = client
+  .from<Doc>({ table: "docs", columns: ["id", "owner_id"] })
+  .select("id")
+  .where("owner_id", "eq", "user_1")
+  .orderBy("id", "asc")
+  .limit(25)
+  .build(); // validated descriptor; unknown columns do not typecheck
+```
+
+Bounds mirror the server planner (`crates/data-api`): lowercase identifiers, 64 columns, 16 filters, 4 sort keys, limit 1..1000, keyset anchored to the first sort key. Values stay opaque (never rendered into strings client-side). Column names are canonical lowercase — matching Postgres and the server gate.
 
 Every response carries a request ID (`x-request-id`); every error is a `KestrelSdkError` with `{ code, message, requestId, retryable }` per SRS §11.4.
 

@@ -19,6 +19,8 @@
  */
 
 import { KestrelSdkError, parseErrorBody } from "./errors.ts";
+import { SelectBuilder } from "./resources.ts";
+import type { TableSchema } from "./resources.ts";
 
 /** Header names mandated by SRS §19.2 / §11.4. */
 export const API_KEY_HEADER = "apikey";
@@ -230,6 +232,15 @@ export class KestrelClient {
   /** Create a client. Throws `client.invalid_config` on any invalid input. */
   static create(config: ClientConfig): KestrelClient {
     return new KestrelClient(resolveConfig(config));
+  }
+
+  /**
+   * Start a typed SELECT against a declared table shape. Returns a
+   * {@link SelectBuilder}; call `.build()` for a validated descriptor.
+   * No `execute()` until the Data API HTTP contract lands (P1-E03-T02).
+   */
+  from<Row extends object>(schema: TableSchema<Row>): SelectBuilder<Row> {
+    return new SelectBuilder(schema);
   }
 
   /** Perform a request. Never places the API key in the URL, errors, or logs. */

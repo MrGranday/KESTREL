@@ -10,3 +10,4 @@ name = "kestrel"
 path = "src/main.rs"
 
 [dependencies]
+kestrel-migrate = { path = "../migrate" }

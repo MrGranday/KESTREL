@@ -46,6 +46,10 @@ pub enum CliError {
     BadConfig,
     /// Filesystem failure (no payload by design — see above).
     Io,
+    /// Migration planning failure (unreadable names, too many files,
+    /// invalid manifest). Detail stays out of the message; rerun against
+    /// a clean tree or fix the flagged files.
+    Migrate,
 }
 
 impl CliError {
@@ -57,6 +61,7 @@ impl CliError {
             CliError::BadName => "cli.bad_name",
             CliError::BadConfig => "cli.bad_config",
             CliError::Io => "cli.io_error",
+            CliError::Migrate => "cli.migrate_error",
         }
     }
 }
@@ -71,6 +76,7 @@ impl std::fmt::Display for CliError {
             CliError::BadName => write!(f, "invalid project name"),
             CliError::BadConfig => write!(f, "config is missing or unrecognized"),
             CliError::Io => write!(f, "filesystem error"),
+            CliError::Migrate => write!(f, "migration planning failed"),
         }
     }
 }
@@ -209,6 +215,124 @@ fn project_field(text: &str) -> Option<String> {
     Some(value.to_string())
 }
 
+/// Cap on directory entries scanned for migrations (SEC-CODE-07).
+pub const MAX_MIGRATION_FILES: usize = 4096;
+
+/// One risk-matched file in a [`PlanReport`]. Filenames passed manifest
+/// validation (gated charset), reasons are static lib text — both JSON-safe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanFinding {
+    pub file: String,
+    pub level: &'static str,
+    pub reason: &'static str,
+}
+
+/// Dry-run migration plan: ordered files, gaps, and risk findings.
+/// Planning only — nothing is applied (apply arrives with the runner).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanReport {
+    pub files: usize,
+    pub skipped: usize,
+    pub gaps: Vec<u32>,
+    pub dangers: usize,
+    pub cautions: usize,
+    pub findings: Vec<PlanFinding>,
+}
+
+/// Plan migrations in `dir` (multi-segment relative paths allowed, e.g.
+/// `db/migrations`; absolute paths and `..` rejected — cwd-scoped tool).
+pub fn migrate_plan(dir: &Option<String>) -> Result<PlanReport, CliError> {
+    let dir = resolve_migrate_dir(dir)?;
+    migrate_plan_at(&dir)
+}
+
+/// `migrate plan` core over an explicit path (tests use scratch dirs).
+pub fn migrate_plan_at(path: &Path) -> Result<PlanReport, CliError> {
+    let entries = std::fs::read_dir(path).map_err(|_| CliError::Io)?;
+    let mut names: Vec<String> = Vec::new();
+    let mut skipped = 0usize;
+    for entry in entries {
+        let entry = entry.map_err(|_| CliError::Io)?;
+        if names.len() + skipped >= MAX_MIGRATION_FILES {
+            return Err(CliError::Migrate);
+        }
+        let name = entry.file_name();
+        let Some(text) = name.to_str() else {
+            return Err(CliError::Migrate);
+        };
+        if text.ends_with(".sql") {
+            names.push(text.to_string());
+        } else {
+            skipped += 1;
+        }
+    }
+    names.sort();
+    let borrowed: Vec<&str> = names.iter().map(String::as_str).collect();
+    let manifest = kestrel_migrate::validate_manifest(&borrowed).map_err(|_| CliError::Migrate)?;
+    let mut findings: Vec<PlanFinding> = Vec::new();
+    let mut dangers = 0usize;
+    let mut cautions = 0usize;
+    // Iterate the ORIGINAL sorted names (never reconstructed: `1_x.sql`
+    // and `0001_x.sql` are different files sharing version 1 — the latter
+    // fails as a duplicate above, the former reads exactly as listed).
+    for name in &names {
+        let _migration = kestrel_migrate::parse_filename(name).map_err(|_| CliError::Migrate)?;
+        let file = path.join(name);
+        let meta = std::fs::metadata(&file).map_err(|_| CliError::Migrate)?;
+        if !meta.is_file() || meta.len() > kestrel_migrate::MAX_SQL_BYTES as u64 {
+            return Err(CliError::Migrate);
+        }
+        let sql = std::fs::read_to_string(&file).map_err(|_| CliError::Migrate)?;
+        let risks = kestrel_migrate::assess_risk(&sql).map_err(|_| CliError::Migrate)?;
+        for risk in risks {
+            let (level, counter) = match risk.level {
+                kestrel_migrate::RiskLevel::Danger => ("danger", &mut dangers),
+                kestrel_migrate::RiskLevel::Caution => ("caution", &mut cautions),
+            };
+            *counter += 1;
+            findings.push(PlanFinding {
+                file: name.clone(),
+                level,
+                reason: risk.reason,
+            });
+        }
+    }
+    Ok(PlanReport {
+        files: manifest.migrations.len(),
+        skipped,
+        gaps: manifest.gaps,
+        dangers,
+        cautions,
+        findings,
+    })
+}
+
+/// Migration directories are cwd-scoped multi-segment relative paths:
+/// separators allowed, `..` and absolute paths rejected (fail closed).
+/// Note: a leading `/` is rejected explicitly — Rust's `is_absolute` does
+/// not flag it on Windows, yet it resolves outside the working directory.
+fn resolve_migrate_dir(dir: &Option<String>) -> Result<PathBuf, CliError> {
+    match dir {
+        Some(raw) => {
+            if raw.is_empty()
+                || raw.len() > 1024
+                || raw.contains("..")
+                || raw.starts_with('/')
+                || raw.starts_with('\\')
+                || raw.contains(':')
+            {
+                return Err(CliError::BadName);
+            }
+            let path = PathBuf::from(raw);
+            if path.is_absolute() {
+                return Err(CliError::BadName);
+            }
+            Ok(path)
+        }
+        None => Ok(PathBuf::from(".")),
+    }
+}
+
 #[cfg(test)]
 #[allow(non_snake_case)] // TESTING.md §2: test names embed requirement IDs (e.g. `fr_db_003__...`)
 mod tests {
@@ -316,12 +440,13 @@ mod tests {
     #[test]
     fn sec_log_01__error_text_carries_no_paths_or_content() {
         // Display impls never interpolate paths, config bytes, or keys:
-        // static text, plus the OS message alone for Io.
+        // static text only (`Io` carries no payload by design).
         for error in [
             CliError::NotInitialized,
             CliError::BadConfig,
             CliError::AlreadyInitialized,
             CliError::BadName,
+            CliError::Migrate,
         ] {
             let text = format!("{error}");
             assert!(!text.contains("kestrel.json"), "{text}");
@@ -329,5 +454,93 @@ mod tests {
         }
         let io = format!("{}", CliError::Io);
         assert_eq!(io, "filesystem error");
+        assert_eq!(CliError::Migrate.code(), "cli.migrate_error");
+    }
+
+    fn write_migration(dir: &Path, name: &str, sql: &str) {
+        std::fs::create_dir_all(dir).expect("scratch dir");
+        std::fs::write(dir.join(name), sql).expect("write migration");
+    }
+
+    #[test]
+    fn fr_db_005__plan_happy_path_with_skipped_non_sql() {
+        let base = scratch("plan-happy");
+        let dir = base.join("migrations");
+        write_migration(
+            &dir,
+            "0001_create_users.sql",
+            "CREATE TABLE users (id uuid);\n",
+        );
+        write_migration(
+            &dir,
+            "0002_add_index.sql",
+            "CREATE INDEX idx ON users (id);\n",
+        );
+        std::fs::write(dir.join("README.md"), "# migrations\n").expect("write readme");
+        let report = migrate_plan_at(&dir).expect("plan ok");
+        assert_eq!(report.files, 2);
+        assert_eq!(report.skipped, 1);
+        assert!(report.gaps.is_empty());
+        assert_eq!(report.dangers, 0);
+        assert_eq!(report.cautions, 1);
+        assert_eq!(report.findings.len(), 1);
+        assert_eq!(report.findings[0].file, "0002_add_index.sql");
+        assert_eq!(report.findings[0].level, "caution");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn fr_db_005__plan_surfaces_danger_and_gaps() {
+        let base = scratch("plan-danger");
+        let dir = base.join("migrations");
+        write_migration(&dir, "0001_base.sql", "CREATE TABLE t (id int);\n");
+        write_migration(&dir, "0003_wipe.sql", "TRUNCATE t;\n");
+        let report = migrate_plan_at(&dir).expect("plan ok");
+        assert_eq!(report.files, 2);
+        assert_eq!(report.gaps, vec![2]);
+        assert_eq!(report.dangers, 1);
+        assert_eq!(report.findings[0].file, "0003_wipe.sql");
+        assert_eq!(report.findings[0].level, "danger");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn fr_db_005__plan_rejects_bad_manifests_fail_closed() {
+        let base = scratch("plan-bad");
+        let dir = base.join("migrations");
+        write_migration(&dir, "0001_a.sql", "SELECT 1;\n");
+        write_migration(&dir, "0001_b.sql", "SELECT 2;\n");
+        assert!(matches!(migrate_plan_at(&dir), Err(CliError::Migrate)));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn fr_db_005__plan_missing_dir_is_io_not_found() {
+        let base = scratch("plan-missing");
+        let target = base.join("ghost");
+        assert!(matches!(migrate_plan_at(&target), Err(CliError::Io)));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn fr_db_005__migrate_dir_gate_rejects_traversal() {
+        for bad in [
+            "..",
+            "../escape",
+            "a/../b",
+            "/abs",
+            "\\abs",
+            "C:\\win",
+            "C:relative",
+            "",
+            &"x".repeat(1025),
+        ] {
+            assert!(
+                matches!(migrate_plan(&Some(bad.to_string())), Err(CliError::BadName)),
+                "{bad}"
+            );
+        }
+        // Nested relative paths are the legitimate case.
+        assert!(resolve_migrate_dir(&Some("db/migrations".to_string())).is_ok());
     }
 }

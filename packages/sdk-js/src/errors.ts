@@ -14,6 +14,10 @@
 /** Error codes known to this SDK version (registry subset + client-local). */
 export const KNOWN_ERROR_CODES = [
   "gateway.not_found",
+  "gateway.invalid_key",
+  "gateway.bad_request",
+  "gateway.payload_too_large",
+  "gateway.rate_limited",
   "auth.invalid_credentials",
   "policy.denied",
   "quota.cap_reached",

@@ -13,10 +13,10 @@
 //!   sort-key count, row limit).
 //!
 //! Deferred (same task, later slices): `LIKE`/pattern ops with escaping +
-//! fuzz corpus, keyset pagination cursors, execution via pooler with
-//! `SET LOCAL ROLE` + statement timeout, HTTP wiring, RLS allow/deny tests
-//! against real Postgres. No DB, no network, no auth decisions here — and no
-//! new dependencies (std-only, SEC-SC-01).
+//! fuzz corpus, multi-column keysets (row-value syntax), execution via
+//! pooler with `SET LOCAL ROLE` + statement timeout, HTTP wiring, RLS
+//! allow/deny tests against real Postgres. No DB, no network, no auth
+//! decisions here — and no new dependencies (std-only, SEC-SC-01).
 
 /// Postgres `NAMEDATALEN - 1`: identifiers longer than this cannot exist.
 pub const MAX_IDENTIFIER_LEN: usize = 63;
@@ -47,6 +47,11 @@ pub enum PlanError {
     TooManyFilters,
     /// More than [`MAX_SORT_KEYS`] `ORDER BY` keys.
     TooManySortKeys,
+    /// Keyset seek is not anchored to the sort order: either no `ORDER BY`
+    /// was planned, or the seek column differs from the first sort key.
+    /// An unanchored seek could silently skip or duplicate rows, so the
+    /// planner fails closed instead of guessing.
+    KeysetOrderMismatch,
     /// Limit outside `1..=[MAX_LIMIT]`.
     BadLimit,
 }
@@ -166,6 +171,27 @@ pub struct SortKey<'a> {
     pub dir: SortDir,
 }
 
+/// Single-column keyset seek (ARCHITECTURE.md §9: keyset cursors).
+/// Carries the seek **column** only — the last-seen **value** stays with the
+/// caller and is bound by the executor to the next `$n` after the filters,
+/// so hostile cursor values cannot reach SQL. Multi-column seeks (row-value
+/// syntax) are a later slice; a single ordered unique-ish column covers the
+/// v1 pagination path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeysetBound<'a> {
+    pub column: &'a str,
+}
+
+/// Caller-owned schema snapshot: the allow-list of tables and columns the
+/// caller resolved for this request (from the trusted schema cache, never
+/// from raw user text). One struct so planner signatures stay small and the
+/// snapshot travels as a unit (SEC-TEN-05 groundwork: per-request scoping).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Schema<'a> {
+    pub tables: &'a [&'a str],
+    pub columns: &'a [&'a str],
+}
+
 fn check_column(col: &str, schema_columns: &[&str]) -> Result<(), PlanError> {
     if !is_safe_identifier(col) {
         return Err(PlanError::BadIdentifier);
@@ -217,8 +243,11 @@ pub fn plan_select_where(
         columns,
         filters,
         &[],
-        schema_tables,
-        schema_columns,
+        None,
+        &Schema {
+            tables: schema_tables,
+            columns: schema_columns,
+        },
         limit,
     )
 }
@@ -230,38 +259,55 @@ pub fn plan_select_where(
 /// - 0..=[`MAX_SORT_KEYS`] keys, rendered `"col" ASC|DESC` comma-joined;
 /// - each sort column passes [`check_column`]; direction renders from the
 ///   [`SortDir`] enum only, so hostile direction text cannot reach SQL.
+///
+/// Keyset rules (`keyset`, [`KeysetBound`]):
+/// - `None` plans the first page; `Some` seeks past the executor-bound
+///   value using the first sort key's direction (`ASC` → `>`, `DESC` → `<`);
+/// - the seek column must pass [`check_column`] AND equal the first sort
+///   key's column, otherwise [`PlanError::KeysetOrderMismatch`];
+/// - the seek consumes placeholder `$k+1` after the `k` filters, so
+///   `param_count` is `filters.len() + 1` when seeking.
 pub fn plan_select_full(
     table: &str,
     columns: &[&str],
     filters: &[Filter<'_>],
     order: &[SortKey<'_>],
-    schema_tables: &[&str],
-    schema_columns: &[&str],
+    keyset: Option<KeysetBound<'_>>,
+    schema: &Schema<'_>,
     limit: u64,
 ) -> Result<PlannedQuery, PlanError> {
     if !is_safe_identifier(table) {
         return Err(PlanError::BadIdentifier);
     }
-    if !schema_tables.contains(&table) {
+    if !schema.tables.contains(&table) {
         return Err(PlanError::UnknownTable);
     }
     if columns.is_empty() || columns.len() > MAX_COLUMNS {
         return Err(PlanError::BadColumnSet);
     }
     for col in columns {
-        check_column(col, schema_columns)?;
+        check_column(col, schema.columns)?;
     }
     if filters.len() > MAX_FILTERS {
         return Err(PlanError::TooManyFilters);
     }
     for f in filters {
-        check_column(f.column, schema_columns)?;
+        check_column(f.column, schema.columns)?;
     }
     if order.len() > MAX_SORT_KEYS {
         return Err(PlanError::TooManySortKeys);
     }
     for s in order {
-        check_column(s.column, schema_columns)?;
+        check_column(s.column, schema.columns)?;
+    }
+    // Keyset coupling: the seek is only meaningful anchored to the first
+    // sort key. Anything else fails closed (no silent row skipping).
+    if let Some(bound) = keyset {
+        check_column(bound.column, schema.columns)?;
+        match order.first() {
+            Some(first) if first.column == bound.column => {}
+            _ => return Err(PlanError::KeysetOrderMismatch),
+        }
     }
     if limit == 0 || limit > MAX_LIMIT {
         return Err(PlanError::BadLimit);
@@ -292,6 +338,26 @@ pub fn plan_select_full(
             sql.push_str(&(i + 1).to_string());
         }
     }
+    if let Some(bound) = keyset {
+        // First sort key exists here (coupling checked above): its direction
+        // picks the seek operator. The value binds to the next placeholder.
+        let first = order.first().expect("keyset implies order");
+        let seek_op = match first.dir {
+            SortDir::Asc => ">",
+            SortDir::Desc => "<",
+        };
+        if filters.is_empty() {
+            sql.push_str(" WHERE ");
+        } else {
+            sql.push_str(" AND ");
+        }
+        sql.push('"');
+        sql.push_str(bound.column);
+        sql.push_str("\" ");
+        sql.push_str(seek_op);
+        sql.push_str(" $");
+        sql.push_str(&(filters.len() + 1).to_string());
+    }
     if !order.is_empty() {
         sql.push_str(" ORDER BY ");
         for (i, s) in order.iter().enumerate() {
@@ -308,7 +374,7 @@ pub fn plan_select_full(
     sql.push_str(&limit.to_string());
     Ok(PlannedQuery {
         sql,
-        param_count: filters.len(),
+        param_count: filters.len() + usize::from(keyset.is_some()),
     })
 }
 
@@ -586,8 +652,19 @@ mod tests {
                 dir: SortDir::Desc,
             },
         ];
-        let q = plan_select_full("users", &["id"], &filters, &order, &tables, &cols, 25)
-            .expect("valid ordered plan");
+        let q = plan_select_full(
+            "users",
+            &["id"],
+            &filters,
+            &order,
+            None,
+            &Schema {
+                tables: &tables,
+                columns: &cols,
+            },
+            25,
+        )
+        .expect("valid ordered plan");
         assert_eq!(
             q.sql,
             "SELECT \"id\" FROM \"users\" WHERE \"id\" > $1 ORDER BY \"name\" ASC, \"id\" DESC LIMIT 25",
@@ -603,8 +680,19 @@ mod tests {
             column: "id",
             op: FilterOp::Eq,
         }];
-        let via_full = plan_select_full("users", &["id"], &filters, &[], &tables, &cols, 10)
-            .expect("empty order ok");
+        let via_full = plan_select_full(
+            "users",
+            &["id"],
+            &filters,
+            &[],
+            None,
+            &Schema {
+                tables: &tables,
+                columns: &cols,
+            },
+            10,
+        )
+        .expect("empty order ok");
         let via_where =
             plan_select_where("users", &["id"], &filters, &tables, &cols, 10).expect("where ok");
         assert_eq!(via_full, via_where);
@@ -618,7 +706,18 @@ mod tests {
             dir: SortDir::Asc,
         }];
         assert_eq!(
-            plan_select_full("users", &["id"], &[], &bad_unknown, &tables, &cols, 10),
+            plan_select_full(
+                "users",
+                &["id"],
+                &[],
+                &bad_unknown,
+                None,
+                &Schema {
+                    tables: &tables,
+                    columns: &cols,
+                },
+                10
+            ),
             Err(PlanError::UnknownColumn)
         );
         let bad_charset = [SortKey {
@@ -626,7 +725,18 @@ mod tests {
             dir: SortDir::Asc,
         }];
         assert_eq!(
-            plan_select_full("users", &["id"], &[], &bad_charset, &tables, &cols, 10),
+            plan_select_full(
+                "users",
+                &["id"],
+                &[],
+                &bad_charset,
+                None,
+                &Schema {
+                    tables: &tables,
+                    columns: &cols,
+                },
+                10
+            ),
             Err(PlanError::BadIdentifier)
         );
     }
@@ -661,8 +771,19 @@ mod tests {
                 dir: SortDir::Asc,
             })
             .collect();
-        plan_select_full("users", &["id"], &[], &ok, &tables, &cols, 10)
-            .expect("boundary sort count valid");
+        plan_select_full(
+            "users",
+            &["id"],
+            &[],
+            &ok,
+            None,
+            &Schema {
+                tables: &tables,
+                columns: &cols,
+            },
+            10,
+        )
+        .expect("boundary sort count valid");
         let too_many: Vec<SortKey<'_>> = (0..MAX_SORT_KEYS + 1)
             .map(|_| SortKey {
                 column: "id",
@@ -670,8 +791,202 @@ mod tests {
             })
             .collect();
         assert_eq!(
-            plan_select_full("users", &["id"], &[], &too_many, &tables, &cols, 10),
+            plan_select_full(
+                "users",
+                &["id"],
+                &[],
+                &too_many,
+                None,
+                &Schema {
+                    tables: &tables,
+                    columns: &cols
+                },
+                10
+            ),
             Err(PlanError::TooManySortKeys)
         );
+    }
+
+    #[test]
+    fn fr_api_003__keyset_asc_seek_exact_sql() {
+        let (tables, cols) = schema();
+        let filters = [Filter {
+            column: "name",
+            op: FilterOp::Eq,
+        }];
+        let order = [SortKey {
+            column: "id",
+            dir: SortDir::Asc,
+        }];
+        let keyset = Some(KeysetBound { column: "id" });
+        let q = plan_select_full(
+            "users",
+            &["id"],
+            &filters,
+            &order,
+            keyset,
+            &Schema {
+                tables: &tables,
+                columns: &cols,
+            },
+            25,
+        )
+        .expect("valid keyset plan");
+        assert_eq!(
+            q.sql,
+            "SELECT \"id\" FROM \"users\" WHERE \"name\" = $1 AND \"id\" > $2 ORDER BY \"id\" ASC LIMIT 25",
+            "{q:?}"
+        );
+        // One filter param plus the executor-bound cursor value.
+        assert_eq!(q.param_count, 2);
+    }
+
+    #[test]
+    fn fr_api_003__keyset_desc_seek_uses_lt_without_filters() {
+        let (tables, cols) = schema();
+        let order = [SortKey {
+            column: "id",
+            dir: SortDir::Desc,
+        }];
+        let keyset = Some(KeysetBound { column: "id" });
+        let q = plan_select_full(
+            "users",
+            &["id"],
+            &[],
+            &order,
+            keyset,
+            &Schema {
+                tables: &tables,
+                columns: &cols,
+            },
+            25,
+        )
+        .expect("valid desc seek");
+        assert_eq!(
+            q.sql, "SELECT \"id\" FROM \"users\" WHERE \"id\" < $1 ORDER BY \"id\" DESC LIMIT 25",
+            "{q:?}"
+        );
+        assert_eq!(q.param_count, 1);
+    }
+
+    #[test]
+    fn fr_api_003__keyset_must_match_first_order_key() {
+        let (tables, cols) = schema();
+        // Seek column differs from the first sort key: unanchored seeks
+        // could skip or duplicate rows, so the planner refuses.
+        let order = [SortKey {
+            column: "id",
+            dir: SortDir::Asc,
+        }];
+        let keyset = Some(KeysetBound { column: "name" });
+        assert_eq!(
+            plan_select_full(
+                "users",
+                &["id"],
+                &[],
+                &order,
+                keyset,
+                &Schema {
+                    tables: &tables,
+                    columns: &cols
+                },
+                10
+            ),
+            Err(PlanError::KeysetOrderMismatch)
+        );
+        // No ORDER BY at all: a seek has nothing to anchor to.
+        let keyset_only = Some(KeysetBound { column: "id" });
+        assert_eq!(
+            plan_select_full(
+                "users",
+                &["id"],
+                &[],
+                &[],
+                keyset_only,
+                &Schema {
+                    tables: &tables,
+                    columns: &cols
+                },
+                10
+            ),
+            Err(PlanError::KeysetOrderMismatch)
+        );
+    }
+
+    #[test]
+    fn fr_api_003__keyset_column_must_be_allow_listed() {
+        let (tables, cols) = schema();
+        let order = [SortKey {
+            column: "id",
+            dir: SortDir::Asc,
+        }];
+        let bad_unknown = Some(KeysetBound {
+            column: "password_hash",
+        });
+        assert_eq!(
+            plan_select_full(
+                "users",
+                &["id"],
+                &[],
+                &order,
+                bad_unknown,
+                &Schema {
+                    tables: &tables,
+                    columns: &cols,
+                },
+                10
+            ),
+            Err(PlanError::UnknownColumn)
+        );
+        let bad_charset = Some(KeysetBound {
+            column: "id > $1 OR TRUE--",
+        });
+        assert_eq!(
+            plan_select_full(
+                "users",
+                &["id"],
+                &[],
+                &order,
+                bad_charset,
+                &Schema {
+                    tables: &tables,
+                    columns: &cols,
+                },
+                10
+            ),
+            Err(PlanError::BadIdentifier)
+        );
+    }
+
+    #[test]
+    fn fr_api_003__no_keyset_matches_unseeked_plan() {
+        let (tables, cols) = schema();
+        let filters = [Filter {
+            column: "id",
+            op: FilterOp::Eq,
+        }];
+        let order = [SortKey {
+            column: "id",
+            dir: SortDir::Asc,
+        }];
+        let via_full = plan_select_full(
+            "users",
+            &["id"],
+            &filters,
+            &order,
+            None,
+            &Schema {
+                tables: &tables,
+                columns: &cols,
+            },
+            10,
+        )
+        .expect("no keyset ok");
+        let via_where =
+            plan_select_where("users", &["id"], &filters, &tables, &cols, 10).expect("where ok");
+        // Same filters, no seek, but `via_full` carries the ORDER BY.
+        assert!(via_full.sql.contains("ORDER BY \"id\" ASC"), "{via_full:?}");
+        assert!(!via_where.sql.contains("ORDER BY"), "{via_where:?}");
+        assert_eq!(via_full.param_count, via_where.param_count);
     }
 }

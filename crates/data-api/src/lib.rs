@@ -376,12 +376,12 @@ pub fn plan_select_full(
             sql.push_str("\" ");
             sql.push_str(f.op.sql());
             if let FilterOp::In(count) = f.op {
-                sql.push_str(" (");
+                sql.push('(');
                 for k in 0..count {
                     if k > 0 {
                         sql.push_str(", ");
                     }
-                    sql.push_str(" $");
+                    sql.push('$');
                     sql.push_str(&(next_param + k).to_string());
                 }
                 sql.push(')');

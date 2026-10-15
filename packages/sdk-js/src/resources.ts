@@ -30,6 +30,8 @@ export const FILTER_OPERATORS = [
   "like",
   "ilike",
   "in",
+  "isnull",
+  "isnotnull",
 ] as const;
 export type FilterOperator = (typeof FILTER_OPERATORS)[number];
 
@@ -170,11 +172,17 @@ export class SelectBuilder<Row extends object> {
   /**
    * Add a filter conjunct (`AND`). Value stays opaque for future binding;
    * for `in` it must be an array of 1..100 JSON values (mirrors the
-   * server's `MAX_IN_LIST`).
+   * server's `MAX_IN_LIST`). Null tests take no value — use
+   * {@link SelectBuilder.whereNull} / {@link SelectBuilder.whereNotNull}.
    */
   where(column: keyof Row & string, op: FilterOperator, value: unknown): this {
     if (!FILTER_OPERATORS.includes(op)) {
-      throw invalidResource("filter op must be eq, neq, gt, gte, lt, lte, like, ilike, or in.");
+      throw invalidResource(
+        "filter op must be eq, neq, gt, gte, lt, lte, like, ilike, in, isnull, or isnotnull.",
+      );
+    }
+    if (op === "isnull" || op === "isnotnull") {
+      throw invalidResource("null tests take no value: use whereNull() or whereNotNull().");
     }
     this.checkMember(column);
     if (this.filters.length >= MAX_FILTERS) {
@@ -186,6 +194,28 @@ export class SelectBuilder<Row extends object> {
       }
     }
     this.filters.push({ column, op, value });
+    return this;
+  }
+
+  /**
+   * Add an `IS NULL` conjunct. Binds nothing server-side (`= NULL` never
+   * matches in Postgres, so equality is refused for nulls).
+   */
+  whereNull(column: keyof Row & string): this {
+    return this.nullTest(column, "isnull");
+  }
+
+  /** Add an `IS NOT NULL` conjunct (binds nothing). */
+  whereNotNull(column: keyof Row & string): this {
+    return this.nullTest(column, "isnotnull");
+  }
+
+  private nullTest(column: keyof Row & string, op: "isnull" | "isnotnull"): this {
+    this.checkMember(column);
+    if (this.filters.length >= MAX_FILTERS) {
+      throw invalidResource("at most 16 filters per select.");
+    }
+    this.filters.push({ column, op, value: null });
     return this;
   }
 

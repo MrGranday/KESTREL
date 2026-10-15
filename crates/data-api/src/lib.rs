@@ -91,6 +91,9 @@ pub fn is_safe_identifier(name: &str) -> bool {
 /// (wildcards intentional), while literal-match escaping helpers arrive
 /// with the executor work. `In(n)` binds `n` positional values
 /// (`IN ($a, …, $b)`); the count is validated against [`MAX_IN_LIST`].
+/// Null tests bind nothing: `= NULL` never matches in Postgres (it yields
+/// NULL, not true), so the planner offers first-class `IS NULL` instead of
+/// letting callers smuggle nulls into equality filters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FilterOp {
     Eq,
@@ -102,6 +105,8 @@ pub enum FilterOp {
     Like,
     Ilike,
     In(usize),
+    IsNull,
+    IsNotNull,
 }
 
 /// Max elements of one `IN` list (list-bomb protection, SEC-CODE-07).
@@ -119,6 +124,8 @@ impl FilterOp {
             FilterOp::Like => "LIKE",
             FilterOp::Ilike => "ILIKE",
             FilterOp::In(_) => "IN",
+            FilterOp::IsNull => "IS NULL",
+            FilterOp::IsNotNull => "IS NOT NULL",
         }
     }
 
@@ -134,11 +141,11 @@ impl FilterOp {
 }
 
 /// Parse operator text at the API boundary. Accepts exactly
-/// `eq | neq | gt | gte | lt | lte | like | ilike | in` (canonical
-/// lowercase); anything else — `=`, uppercase, trailing spaces, injected
-/// SQL — returns `None` (fail closed). A bare `in` plans a single-element
-/// list; wider lists come from the typed constructors, never from text.
-/// Values never pass through here at all.
+/// `eq | neq | gt | gte | lt | lte | like | ilike | in | isnull | isnotnull`
+/// (canonical lowercase); anything else — `=`, `IS NULL` with a space,
+/// uppercase, trailing spaces, injected SQL — returns `None` (fail closed).
+/// A bare `in` plans a single-element list; wider lists come from the typed
+/// constructors, never from text. Values never pass through here at all.
 pub fn parse_filter_op(text: &str) -> Option<FilterOp> {
     match text {
         "eq" => Some(FilterOp::Eq),
@@ -150,6 +157,8 @@ pub fn parse_filter_op(text: &str) -> Option<FilterOp> {
         "like" => Some(FilterOp::Like),
         "ilike" => Some(FilterOp::Ilike),
         "in" => Some(FilterOp::In(1)),
+        "isnull" => Some(FilterOp::IsNull),
+        "isnotnull" => Some(FilterOp::IsNotNull),
         _ => None,
     }
 }
@@ -386,6 +395,8 @@ pub fn plan_select_full(
                 }
                 sql.push(')');
                 next_param += count;
+            } else if matches!(f.op, FilterOp::IsNull | FilterOp::IsNotNull) {
+                // Null tests bind nothing: no placeholder, no param.
             } else {
                 sql.push_str(" $");
                 sql.push_str(&next_param.to_string());
@@ -399,6 +410,7 @@ pub fn plan_select_full(
         .iter()
         .map(|f| match f.op {
             FilterOp::In(count) => count,
+            FilterOp::IsNull | FilterOp::IsNotNull => 0,
             _ => 1,
         })
         .sum();
@@ -636,6 +648,8 @@ mod tests {
         assert_eq!(parse_filter_op("like"), Some(FilterOp::Like));
         assert_eq!(parse_filter_op("ilike"), Some(FilterOp::Ilike));
         assert_eq!(parse_filter_op("in"), Some(FilterOp::In(1)));
+        assert_eq!(parse_filter_op("isnull"), Some(FilterOp::IsNull));
+        assert_eq!(parse_filter_op("isnotnull"), Some(FilterOp::IsNotNull));
         // Symbols, SQL words, case variants, padding, injection — all None.
         // Operator text can never become SQL: rendering reads the enum only.
         for bad in [
@@ -645,6 +659,9 @@ mod tests {
             "LIKE",
             "ILIKE",
             "IN",
+            "IS NULL",
+            "is null",
+            "ISNULL",
             "EQ",
             "Eq",
             "eq ",
@@ -808,6 +825,92 @@ mod tests {
             "{via_full:?}"
         );
         assert_eq!(via_full.param_count, 3);
+    }
+
+    #[test]
+    fn fr_api_003__null_tests_bind_nothing() {
+        // `= NULL` never matches in Postgres (NULL, not true): the planner
+        // offers `IS NULL` instead of letting nulls into equality filters.
+        let (tables, cols) = schema();
+        let filters = [
+            Filter {
+                column: "email",
+                op: FilterOp::IsNull,
+            },
+            Filter {
+                column: "id",
+                op: FilterOp::IsNotNull,
+            },
+        ];
+        let q = plan_select_where("users", &["id"], &filters, &tables, &cols, 10)
+            .expect("valid null plan");
+        assert_eq!(
+            q.sql,
+            "SELECT \"id\" FROM \"users\" WHERE \"email\" IS NULL AND \"id\" IS NOT NULL LIMIT 10",
+            "{q:?}"
+        );
+        assert_eq!(q.param_count, 0);
+    }
+
+    #[test]
+    fn fr_api_003__numbering_skips_null_tests() {
+        let (tables, cols) = schema();
+        let filters = [
+            Filter {
+                column: "name",
+                op: FilterOp::Eq,
+            },
+            Filter {
+                column: "email",
+                op: FilterOp::IsNull,
+            },
+            Filter {
+                column: "id",
+                op: FilterOp::Gt,
+            },
+        ];
+        let q = plan_select_where("users", &["id"], &filters, &tables, &cols, 10)
+            .expect("valid mixed plan");
+        assert_eq!(
+            q.sql,
+            "SELECT \"id\" FROM \"users\" WHERE \"name\" = $1 AND \"email\" IS NULL AND \"id\" > $2 LIMIT 10",
+            "{q:?}"
+        );
+        assert_eq!(q.param_count, 2);
+    }
+
+    #[test]
+    fn fr_api_003__keyset_binds_after_null_test() {
+        let (tables, cols) = schema();
+        let filters = [Filter {
+            column: "email",
+            op: FilterOp::IsNull,
+        }];
+        let order = [SortKey {
+            column: "id",
+            dir: SortDir::Desc,
+        }];
+        let keyset = Some(KeysetBound { column: "id" });
+        // The null test consumes no placeholder: the seek binds at $1.
+        let via_full = plan_select_full(
+            "users",
+            &["id"],
+            &filters,
+            &order,
+            keyset,
+            &Schema {
+                tables: &tables,
+                columns: &cols,
+            },
+            10,
+        )
+        .expect("seek after null ok");
+        assert_eq!(
+            via_full.sql,
+            "SELECT \"id\" FROM \"users\" WHERE \"email\" IS NULL AND \"id\" < $1 ORDER BY \"id\" DESC LIMIT 10",
+            "{via_full:?}"
+        );
+        assert_eq!(via_full.param_count, 1);
     }
 
     #[test]

@@ -105,6 +105,23 @@ await describe("typed select builder (FR-DX-002)", async () => {
     ]);
   });
 
+  await it("fr_dx_002__in_op_needs_bounded_value_array", () => {
+    const descriptor = client()
+      .from<Doc>(schema())
+      .select("id")
+      .where("id", "in", ["a", "b", "c"])
+      .build();
+    assert.deepEqual(descriptor.filters, [{ column: "id", op: "in", value: ["a", "b", "c"] }]);
+    const badLists: unknown[] = ["nope", 42, [], new Array<unknown>(101).fill("x")];
+    badLists.forEach((bad, index) => {
+      assert.throws(
+        () => client().from<Doc>(schema()).select("id").where("id", "in", bad),
+        /client\.invalid_config/,
+        `case ${index}`,
+      );
+    });
+  });
+
   await it("fr_dx_002__empty_select_and_limit_bounds_rejected", () => {
     assert.throws(() => client().from<Doc>(schema()).limit(10).build(), /client\.invalid_config/);
     for (const bad of [0, -1, 1001, 1.5, Number.NaN]) {

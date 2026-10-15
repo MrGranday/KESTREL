@@ -5,6 +5,6 @@
  */
 
 export { PolicyLintError, lintPolicySet, lintSql } from "./rules.ts";
-export type { Finding, PolicyDef, RuleId, Severity } from "./rules.ts";
+export type { Finding, IndexDef, PolicyDef, RuleId, Severity } from "./rules.ts";
 export { escapeLiteral, findingsToTap } from "./pgtap.ts";
 export type { TapOptions } from "./pgtap.ts";

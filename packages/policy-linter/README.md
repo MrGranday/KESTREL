@@ -1,8 +1,10 @@
 # `@kestrel/policy-linter` (heuristic v1)
 
-Text-based RLS policy checks (FR-PS-009 subset, FR-SD-002): missing `TO`,
+Text-based RLS policy checks (FR-PS-009 subset, FR-SD-002, FR-DB-011): missing `TO`,
 `FOR ALL`, UPDATE-without-SELECT, null-unsafe `auth.uid()`, `user_metadata`
-use, unwrapped helpers, views without `security_invoker`.
+use, unwrapped helpers, views without `security_invoker`, and
+`missing-leading-index` (an `auth.uid()` equality column that leads no index
+on its table — needs index metadata via `PolicyDef.indexes`, otherwise silent).
 
 ## Limits (read before trusting output)
 

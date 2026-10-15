@@ -120,3 +120,115 @@ await describe("policy linter corpus (FR-PS-009 subset)", async () => {
     assert.deepEqual(lintSql("CREATE TABLE t (id int);"), []);
   });
 });
+
+await describe("leading-index rule (FR-DB-011)", async () => {
+  const policy =
+    "CREATE POLICY p ON docs FOR SELECT TO authenticated USING (owner_id = (select auth.uid()));";
+
+  function setRules(defs: unknown): RuleId[] {
+    return lintPolicySet(defs).map((finding) => finding.rule);
+  }
+
+  await it("warns_when_uid_column_leads_no_index", () => {
+    const rules = setRules([
+      {
+        table: "docs",
+        operation: "select",
+        definition: policy,
+        indexes: [{ table: "docs", columns: ["created_at"] }],
+      },
+    ]);
+    assert.ok(rules.includes("missing-leading-index"));
+  });
+
+  await it("silent_when_uid_column_leads_an_index", () => {
+    const rules = setRules([
+      {
+        table: "docs",
+        operation: "select",
+        definition: policy,
+        indexes: [{ table: "docs", columns: ["owner_id", "created_at"] }],
+      },
+    ]);
+    assert.ok(!rules.includes("missing-leading-index"));
+  });
+
+  await it("silent_without_index_metadata", () => {
+    // No metadata: the rule cannot judge, so it stays silent (and the
+    // single-statement path never sees metadata at all).
+    assert.deepEqual(
+      rulesOf(policy).filter((rule) => rule === "missing-leading-index"),
+      [],
+    );
+    const rules = setRules([{ table: "docs", operation: "select", definition: policy }]);
+    assert.ok(!rules.includes("missing-leading-index"));
+  });
+
+  await it("second_position_composite_still_warns", () => {
+    // Only the leading column drives an index scan.
+    const rules = setRules([
+      {
+        table: "docs",
+        operation: "select",
+        definition: policy,
+        indexes: [{ table: "docs", columns: ["created_at", "owner_id"] }],
+      },
+    ]);
+    assert.ok(rules.includes("missing-leading-index"));
+  });
+
+  await it("detects_qualified_and_reversed_equalities", () => {
+    const qualified =
+      "CREATE POLICY p ON docs FOR SELECT TO authenticated USING (d.owner_id = (select auth.uid()));";
+    const reversed =
+      "CREATE POLICY p ON docs FOR SELECT TO authenticated USING ((select auth.uid()) = owner_id);";
+    for (const definition of [qualified, reversed]) {
+      const warned = setRules([
+        {
+          table: "docs",
+          operation: "select",
+          definition,
+          indexes: [{ table: "docs", columns: ["created_at"] }],
+        },
+      ]);
+      assert.ok(warned.includes("missing-leading-index"), definition);
+      const quiet = setRules([
+        {
+          table: "docs",
+          operation: "select",
+          definition,
+          indexes: [{ table: "docs", columns: ["owner_id"] }],
+        },
+      ]);
+      assert.ok(!quiet.includes("missing-leading-index"), definition);
+    }
+  });
+
+  await it("checks_each_uid_column_once", () => {
+    const two =
+      "CREATE POLICY p ON docs FOR SELECT TO authenticated USING (owner_id = (select auth.uid()) AND team_id = (select auth.uid()));";
+    const findings = lintPolicySet([
+      {
+        table: "docs",
+        operation: "select",
+        definition: two,
+        indexes: [{ table: "docs", columns: ["owner_id"] }],
+      },
+    ]).filter((finding) => finding.rule === "missing-leading-index");
+    assert.equal(findings.length, 1);
+    assert.ok(findings[0]?.message.includes("team_id"));
+  });
+
+  await it("rejects_bad_index_metadata_fail_closed", () => {
+    const base = { table: "docs", operation: "select", definition: policy };
+    for (const indexes of [
+      "nope",
+      [{ table: "docs", columns: [] }],
+      [{ table: "docs", columns: ["ok", 42] }],
+      [{ table: "", columns: ["owner_id"] }],
+      [{ table: "docs", columns: ["x".repeat(64)] }],
+    ]) {
+      assert.throws(() => lintPolicySet([{ ...base, indexes }]), PolicyLintError);
+    }
+  });
+});

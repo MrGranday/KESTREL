@@ -11,10 +11,19 @@
  * true/false-positive test, and the parser-based engine (FR-PS-009 full)
  * replaces these heuristics. An empty result means "no findings from these
  * rules", never "this policy is safe".
+ *
+ * The `missing-leading-index` rule additionally needs index metadata
+ * (`PolicyDef.indexes`): without it the rule stays silent rather than
+ * guessing. With it, every `auth.uid()` equality column must lead at least
+ * one index on its table (only the leading column of a composite index can
+ * drive an index scan — SRS FR-DB-011).
  */
 
 const MAX_STATEMENT_LENGTH = 1_048_576;
 const MAX_DEFS = 1000;
+const MAX_INDEXES_PER_DEF = 64;
+const MAX_INDEX_COLUMNS = 16;
+const MAX_INDEX_IDENTIFIER_LENGTH = 63;
 
 export type RuleId =
   | "missing-to"
@@ -23,6 +32,7 @@ export type RuleId =
   | "null-unsafe-uid"
   | "user-metadata"
   | "unwrapped-uid"
+  | "missing-leading-index"
   | "view-without-security-invoker";
 
 export type Severity = "error" | "warning";
@@ -38,6 +48,18 @@ export interface PolicyDef {
   readonly table: string;
   readonly operation: "select" | "insert" | "update" | "delete";
   readonly definition: string;
+  /**
+   * Index metadata for the `missing-leading-index` rule. Optional:
+   * absent means the rule stays silent. Entries for other tables are
+   * ignored. Bounded (counts + identifier lengths validated).
+   */
+  readonly indexes?: readonly IndexDef[] | undefined;
+}
+
+/** One index: ordered columns, first entry is the leading column. */
+export interface IndexDef {
+  readonly table: string;
+  readonly columns: readonly string[];
 }
 
 /** Thrown on invalid linter input (not on findings — those are returned). */
@@ -154,6 +176,222 @@ function hasNullGuard(statement: string): boolean {
   return /\bis\s+not\s+(null|distinct\s+from)\b/i.test(statement);
 }
 
+function isIdentChar(ch: string | undefined): boolean {
+  if (ch === undefined) {
+    return false;
+  }
+  const code = ch.charCodeAt(0);
+  return (
+    (code >= 97 && code <= 122) || // a-z
+    (code >= 65 && code <= 90) || // A-Z
+    (code >= 48 && code <= 57) || // 0-9
+    ch === "_" ||
+    ch === "."
+  );
+}
+
+function isIdentStart(ch: string | undefined): boolean {
+  if (ch === undefined) {
+    return false;
+  }
+  const code = ch.charCodeAt(0);
+  return (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || ch === "_";
+}
+
+/** Identifier ending just before `endExclusive` (trailing segment after any qualifier dot). */
+function identifierBefore(lower: string, endExclusive: number): string | null {
+  let end = endExclusive;
+  while (end > 0 && isWs(lower[end - 1])) {
+    end--;
+  }
+  let start = end;
+  let lastDot = -1;
+  while (start > 0 && isIdentChar(lower[start - 1])) {
+    if (lower[start - 1] === ".") {
+      lastDot = start - 1;
+    }
+    start--;
+  }
+  if (start === end) {
+    return null;
+  }
+  const name = lastDot === -1 ? lower.slice(start, end) : lower.slice(lastDot + 1, end);
+  return isIdentStart(name[0]) ? name : null;
+}
+
+/** Identifier starting at `pos` (trailing segment after any qualifier dot). */
+function identifierAfter(lower: string, pos: number): string | null {
+  let start = pos;
+  while (isWs(lower[start])) {
+    start++;
+  }
+  let end = start;
+  while (isIdentChar(lower[end])) {
+    end++;
+  }
+  if (start === end) {
+    return null;
+  }
+  const dotted = lower.slice(start, end);
+  const dot = dotted.lastIndexOf(".");
+  const name = dot === -1 ? dotted : dotted.slice(dot + 1);
+  return isIdentStart(name[0]) ? name : null;
+}
+
+/**
+ * End offset (exclusive) just past `auth.uid()` at `idx`, or null when the
+ * occurrence is not a bare no-argument call. Same shape as
+ * `hasUidEquality` so the two can never disagree on what a call is.
+ */
+function uidCallEnd(lower: string, idx: number): number | null {
+  let j = idx + "auth.uid".length;
+  while (isWs(lower[j])) {
+    j++;
+  }
+  if (lower[j] !== "(") {
+    return null;
+  }
+  let k = j + 1;
+  while (isWs(lower[k])) {
+    k++;
+  }
+  if (lower[k] !== ")") {
+    return null;
+  }
+  return k + 1;
+}
+
+/** Skip ASCII whitespace forward; returns first non-ws offset. */
+function skipWsForward(lower: string, pos: number): number {
+  let p = pos;
+  while (isWs(lower[p])) {
+    p++;
+  }
+  return p;
+}
+
+/** Skip ASCII whitespace backward; returns offset of last non-ws char (or -1). */
+function skipWsBackward(lower: string, pos: number): number {
+  let p = pos;
+  while (p >= 0 && isWs(lower[p])) {
+    p--;
+  }
+  return p;
+}
+
+/**
+ * End offset (exclusive) just past a uid expression starting at `pos`:
+ * either a bare `auth.uid()` call or a wrapped `(select auth.uid())`
+ * (whitespace tolerant). Null otherwise. Forward-only linear scan.
+ */
+function uidExprEnd(lower: string, pos: number): number | null {
+  const p = skipWsForward(lower, pos);
+  if (lower.startsWith("auth.uid", p)) {
+    return uidCallEnd(lower, p);
+  }
+  if (lower[p] !== "(") {
+    return null;
+  }
+  const q = skipWsForward(lower, p + 1);
+  if (!lower.startsWith("select", q) || isIdentChar(lower[q + "select".length])) {
+    return null;
+  }
+  const r = skipWsForward(lower, q + "select".length);
+  if (!lower.startsWith("auth.uid", r)) {
+    return null;
+  }
+  const end = uidCallEnd(lower, r);
+  if (end === null) {
+    return null;
+  }
+  const s = skipWsForward(lower, end);
+  if (lower[s] !== ")") {
+    return null;
+  }
+  return s + 1;
+}
+
+/**
+ * True when the text ending just before `eqExclusive` is a uid expression
+ * (bare call or wrapped `(select auth.uid())`). Backward linear scan with
+ * explicit depth counting — no regex backtracking.
+ */
+function uidExprEndsBefore(lower: string, eqExclusive: number): boolean {
+  const p = skipWsBackward(lower, eqExclusive - 1);
+  if (p < 0) {
+    return false;
+  }
+  if (lower[p] !== ")") {
+    return false;
+  }
+  // Walk back to the matching open paren.
+  let depth = 1;
+  let q = p - 1;
+  while (q >= 0 && depth > 0) {
+    if (lower[q] === ")") {
+      depth++;
+    } else if (lower[q] === "(") {
+      depth--;
+    }
+    q--;
+  }
+  if (depth !== 0) {
+    return false;
+  }
+  // `q + 1` sits on the open paren; inside must be `select auth.uid()`.
+  const inner = skipWsForward(lower, q + 2);
+  if (!lower.startsWith("select", inner) || isIdentChar(lower[inner + "select".length])) {
+    return false;
+  }
+  const r = skipWsForward(lower, inner + "select".length);
+  if (!lower.startsWith("auth.uid", r)) {
+    return false;
+  }
+  const end = uidCallEnd(lower, r);
+  if (end === null) {
+    return false;
+  }
+  // The call must run right up to the paren we matched (modulo ws).
+  return skipWsForward(lower, end) === p;
+}
+
+/**
+ * Columns compared with `auth.uid()` via `=` (either side, whitespace
+ * tolerant, e.g. `owner_id = (select auth.uid())`). The equality sits
+ * outside the wrapping parens, so each `=` is examined with the uid
+ * expression parsed as a unit on the opposite side. Explicit linear
+ * scans — no nested-quantifier regexes (ReDoS; same rationale as
+ * `hasUidEquality`). Lower-cased; deduplicated; empty when none found.
+ *
+ * NOTE (reviewed): the detect-object-injection warnings in this helper
+ * block are bounded numeric indices into the local lower-cased statement
+ * (never property access); the rule stays ON for the rest of the package.
+ */
+function uidEqualityColumns(statement: string): string[] {
+  const lower = statement.toLowerCase();
+  const found: string[] = [];
+  const push = (column: string | null): void => {
+    if (column !== null && !found.includes(column)) {
+      found.push(column);
+    }
+  };
+  let from = 0;
+  for (;;) {
+    const eq = lower.indexOf("=", from);
+    if (eq === -1) {
+      return found;
+    }
+    if (uidExprEnd(lower, eq + 1) !== null) {
+      // `<ident> = <uid expr>`
+      push(identifierBefore(lower, eq));
+    } else if (uidExprEndsBefore(lower, eq)) {
+      // `<uid expr> = <ident>`
+      push(identifierAfter(lower, eq + 1));
+    }
+    from = eq + 1;
+  }
+}
+
 function lintPolicyStatement(statement: string): Finding[] {
   const findings: Finding[] = [];
   const table = tableOf(statement);
@@ -233,12 +471,36 @@ export function lintSql(value: unknown): Finding[] {
   return lintPolicyStatement(statement);
 }
 
+function checkIndexDef(value: unknown): IndexDef {
+  if (typeof value !== "object" || value === null) {
+    throw new PolicyLintError();
+  }
+  const record = value as Record<string, unknown>;
+  const { table, columns } = record;
+  if (typeof table !== "string" || table.length === 0 || table.length > 128) {
+    throw new PolicyLintError();
+  }
+  if (!Array.isArray(columns) || columns.length === 0 || columns.length > MAX_INDEX_COLUMNS) {
+    throw new PolicyLintError();
+  }
+  for (const column of columns) {
+    if (
+      typeof column !== "string" ||
+      column.length === 0 ||
+      column.length > MAX_INDEX_IDENTIFIER_LENGTH
+    ) {
+      throw new PolicyLintError();
+    }
+  }
+  return { table, columns: columns as string[] };
+}
+
 function checkDef(value: unknown): PolicyDef {
   if (typeof value !== "object" || value === null) {
     throw new PolicyLintError();
   }
   const record = value as Record<string, unknown>;
-  const { table, operation, definition } = record;
+  const { table, operation, definition, indexes } = record;
   if (typeof table !== "string" || table.length === 0 || table.length > 128) {
     throw new PolicyLintError();
   }
@@ -251,13 +513,22 @@ function checkDef(value: unknown): PolicyDef {
     throw new PolicyLintError();
   }
   checkStatement(definition);
-  return { table, operation, definition: definition as string };
+  if (indexes === undefined) {
+    return { table, operation, definition: definition as string };
+  }
+  if (!Array.isArray(indexes) || indexes.length > MAX_INDEXES_PER_DEF) {
+    throw new PolicyLintError();
+  }
+  const checked = indexes.map(checkIndexDef);
+  return { table, operation, definition: definition as string, indexes: checked };
 }
 
 /**
- * Lint a set of policy definitions, including the cross-policy rule:
+ * Lint a set of policy definitions, including the cross-policy rules:
  * every table with an UPDATE policy needs a matching SELECT policy
- * (otherwise updates silently affect zero rows).
+ * (otherwise updates silently affect zero rows), and every `auth.uid()`
+ * equality column must lead an index on its table when index metadata is
+ * supplied (otherwise reads scan — SRS FR-DB-011).
  */
 export function lintPolicySet(value: unknown): Finding[] {
   if (!Array.isArray(value) || value.length > MAX_DEFS) {
@@ -268,6 +539,19 @@ export function lintPolicySet(value: unknown): Finding[] {
   for (const def of defs) {
     for (const finding of lintSql(def.definition)) {
       findings.push({ ...finding, table: finding.table ?? def.table });
+    }
+    for (const column of uidEqualityColumns(def.definition)) {
+      const led = (def.indexes ?? []).some(
+        (index) => index.table === def.table && index.columns[0]?.toLowerCase() === column,
+      );
+      if (!led && def.indexes !== undefined) {
+        findings.push({
+          rule: "missing-leading-index",
+          severity: "warning",
+          message: `Column ${column} is compared with auth.uid() but leads no index on ${def.table}; add it as the leading index column or reads will scan.`,
+          table: def.table,
+        });
+      }
     }
   }
   const tables = new Set(defs.map((def) => def.table));

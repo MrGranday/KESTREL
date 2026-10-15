@@ -376,7 +376,7 @@ pub fn plan_select_full(
             sql.push_str("\" ");
             sql.push_str(f.op.sql());
             if let FilterOp::In(count) = f.op {
-                sql.push('(');
+                sql.push_str(" (");
                 for k in 0..count {
                     if k > 0 {
                         sql.push_str(", ");

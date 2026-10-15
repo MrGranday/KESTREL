@@ -1,0 +1,344 @@
+#![forbid(unsafe_code)]
+//! Migration manifest + lock-risk scan — P1-E05-T02 (FR-DB-005/010 partial).
+//!
+//! Pure planning layer (CODING_STANDARDS.md §1: pure core). Filenames are the
+//! manifest: `NNNN_name.sql` (1–6 digits, lowercase `[a-z0-9_]` name).
+//! [`validate_manifest`] sorts, rejects duplicates and non-increasing
+//! versions, and reports gaps. [`assess_risk`] scans statement text for
+//! lock/data-loss shapes and classifies them — it is a review aid, not a
+//! proof of safety (same honesty rule as the policy linter: no findings
+//! means "nothing matched", never "safe to apply").
+//!
+//! Deferred (same task, later slices): SHA-256 checksums + manifest file
+//! (needs a hash dependency via ADR + 14-day rule — invented none here),
+//! apply/rollback runner with `lock_timeout`, drift diff. No I/O, no DB,
+//! no new dependencies (std-only, SEC-SC-01).
+
+/// Max migrations per manifest (bounded scan, SEC-CODE-07).
+pub const MAX_MIGRATIONS: usize = 1024;
+/// Max filename bytes (single segment, micro-bounded).
+pub const MAX_FILENAME_LEN: usize = 128;
+/// Max statement bytes scanned per migration.
+pub const MAX_SQL_BYTES: usize = 8_388_608;
+/// Max digits in the version prefix.
+const MAX_VERSION_DIGITS: usize = 6;
+/// Max chars in the name segment.
+const MAX_NAME_LEN: usize = 64;
+
+/// One validated migration file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Migration {
+    pub version: u32,
+    pub name: String,
+}
+
+/// Validated manifest: migrations in apply order plus any version gaps
+/// (gaps are informational — renumbering history is worse than a hole).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Manifest {
+    pub migrations: Vec<Migration>,
+    pub gaps: Vec<u32>,
+}
+
+/// Manifest failure. Unit variants only: safe to log (SEC-LOG-01).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManifestError {
+    /// Filename is not `NNNN_name.sql` (charset, shape, or length).
+    BadFilename,
+    /// Two files claim the same version.
+    DuplicateVersion,
+    /// Versions are not strictly increasing in the given order.
+    OutOfOrder,
+    /// More than [`MAX_MIGRATIONS`] files.
+    TooMany,
+    /// Statement exceeds [`MAX_SQL_BYTES`].
+    TooLarge,
+}
+
+/// Risk level for one matched shape. `Danger` blocks unattended apply;
+/// `Caution` needs a second pair of eyes; both travel with the PR.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RiskLevel {
+    Danger,
+    Caution,
+}
+
+/// One matched risk shape. `reason` is static text (SEC-LOG-01).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RiskFinding {
+    pub level: RiskLevel,
+    pub reason: &'static str,
+}
+
+/// Parse `NNNN_name.sql` into [`Migration`]. Lowercase canonical only —
+/// the planner never case-folds (fail closed, same rule as identifiers).
+pub fn parse_filename(file: &str) -> Result<Migration, ManifestError> {
+    if file.is_empty() || file.len() > MAX_FILENAME_LEN {
+        return Err(ManifestError::BadFilename);
+    }
+    let stem = file
+        .strip_suffix(".sql")
+        .ok_or(ManifestError::BadFilename)?;
+    let (digits, name) = stem.split_once('_').ok_or(ManifestError::BadFilename)?;
+    if digits.is_empty() || digits.len() > MAX_VERSION_DIGITS {
+        return Err(ManifestError::BadFilename);
+    }
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(ManifestError::BadFilename);
+    }
+    if name.is_empty() || name.len() > MAX_NAME_LEN {
+        return Err(ManifestError::BadFilename);
+    }
+    if !name
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    {
+        return Err(ManifestError::BadFilename);
+    }
+    let version: u32 = digits.parse().map_err(|_| ManifestError::BadFilename)?;
+    Ok(Migration {
+        version,
+        name: name.to_string(),
+    })
+}
+
+/// Validate a filename list into an ordered [`Manifest`]. Input order is
+/// significant: versions must already be strictly increasing (a shuffled
+/// directory listing is an error, not something to silently repair).
+pub fn validate_manifest(files: &[&str]) -> Result<Manifest, ManifestError> {
+    if files.len() > MAX_MIGRATIONS {
+        return Err(ManifestError::TooMany);
+    }
+    let mut migrations: Vec<Migration> = Vec::with_capacity(files.len());
+    for file in files {
+        let migration = parse_filename(file)?;
+        if let Some(previous) = migrations.last() {
+            if migration.version == previous.version {
+                return Err(ManifestError::DuplicateVersion);
+            }
+            if migration.version < previous.version {
+                return Err(ManifestError::OutOfOrder);
+            }
+        }
+        migrations.push(migration);
+    }
+    let mut gaps: Vec<u32> = Vec::new();
+    for pair in migrations.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        let mut missing = a.version.saturating_add(1);
+        while missing < b.version {
+            gaps.push(missing);
+            missing = missing.saturating_add(1);
+        }
+    }
+    Ok(Manifest { migrations, gaps })
+}
+
+fn is_word_char(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+/// Lower-cased word-boundary match over raw bytes: linear, no regex, no
+/// backtracking (ReDoS-proof by construction).
+fn contains_word(lower: &str, word: &str) -> bool {
+    let haystack = lower.as_bytes();
+    let needle = word.as_bytes();
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return false;
+    }
+    for start in 0..=haystack.len() - needle.len() {
+        if &haystack[start..start + needle.len()] == needle {
+            let before = if start == 0 {
+                None
+            } else {
+                Some(haystack[start - 1])
+            };
+            let after = haystack.get(start + needle.len()).copied();
+            let before_ok = before.is_none_or(|b| !is_word_char(b));
+            let after_ok = after.is_none_or(|b| !is_word_char(b));
+            if before_ok && after_ok {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Scan one migration's SQL for lock/data-loss shapes (FR-DB-005 review
+/// aid). Matching is word-bounded and case-insensitive; findings are
+/// deduplicated by shape. Not exhaustive — unknown shapes fail closed at
+/// human review, not here.
+pub fn assess_risk(sql: &str) -> Result<Vec<RiskFinding>, ManifestError> {
+    if sql.len() > MAX_SQL_BYTES {
+        return Err(ManifestError::TooLarge);
+    }
+    let lower = sql.to_lowercase();
+    let mut findings: Vec<RiskFinding> = Vec::new();
+    let mut push = |level: RiskLevel, reason: &'static str| {
+        if !findings.iter().any(|f| f.reason == reason) {
+            findings.push(RiskFinding { level, reason });
+        }
+    };
+    if contains_word(&lower, "truncate") {
+        push(
+            RiskLevel::Danger,
+            "TRUNCATE takes ACCESS EXCLUSIVE and cannot roll back emptiness: needs a restore point plus approval.",
+        );
+    }
+    if contains_word(&lower, "drop") {
+        push(
+            RiskLevel::Danger,
+            "DROP removes objects outright: needs a restore point plus approval.",
+        );
+    }
+    if contains_word(&lower, "delete") && !contains_word(&lower, "where") {
+        push(
+            RiskLevel::Danger,
+            "DELETE without WHERE empties tables: scope it or back it up first.",
+        );
+    }
+    if contains_word(&lower, "alter") {
+        push(
+            RiskLevel::Caution,
+            "ALTER TABLE takes locks that can block reads/writes: prefer online patterns and set lock_timeout.",
+        );
+    }
+    if contains_word(&lower, "create")
+        && contains_word(&lower, "index")
+        && !contains_word(&lower, "concurrently")
+    {
+        push(
+            RiskLevel::Caution,
+            "CREATE INDEX without CONCURRENTLY blocks writes: add CONCURRENTLY.",
+        );
+    }
+    if contains_word(&lower, "constraint") {
+        push(
+            RiskLevel::Caution,
+            "New constraints validate existing rows on write: prefer ADD CONSTRAINT NOT VALID then VALIDATE.",
+        );
+    }
+    Ok(findings)
+}
+
+#[cfg(test)]
+#[allow(non_snake_case)] // TESTING.md §2: test names embed requirement IDs (e.g. `fr_db_003__...`)
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fr_db_005__filename_happy_path() {
+        let migration = parse_filename("0001_create_users.sql").expect("valid name");
+        assert_eq!(migration.version, 1);
+        assert_eq!(migration.name, "create_users");
+        let maxed = parse_filename("999999_seed.sql").expect("boundary valid");
+        assert_eq!(maxed.version, 999999);
+    }
+
+    #[test]
+    fn fr_db_005__bad_filenames_rejected_fail_closed() {
+        for bad in [
+            "",
+            "0001.sql",
+            "0001create_users.sql",
+            "0001_create_users.SQL",
+            "0001_Create_Users.sql",
+            "0001_create-users.sql",
+            "0001_create users.sql",
+            "0000001_too_many_digits.sql",
+            "no_digits_here.sql",
+            "0001_.sql",
+            "_0001.sql",
+            "0001_a.sql.bak",
+        ] {
+            assert_eq!(
+                parse_filename(bad),
+                Err(ManifestError::BadFilename),
+                "{bad}"
+            );
+        }
+        let long = format!("0001_{}.sql", "a".repeat(MAX_NAME_LEN + 1));
+        assert_eq!(parse_filename(&long), Err(ManifestError::BadFilename));
+        let long_file = format!("{}.sql", "a".repeat(MAX_FILENAME_LEN));
+        assert_eq!(parse_filename(&long_file), Err(ManifestError::BadFilename));
+    }
+
+    #[test]
+    fn fr_db_005__manifest_sorts_nothing_but_validates_order() {
+        let manifest =
+            validate_manifest(&["0001_a.sql", "0002_b.sql", "0003_c.sql"]).expect("ordered ok");
+        assert_eq!(manifest.migrations.len(), 3);
+        assert!(manifest.gaps.is_empty());
+    }
+
+    #[test]
+    fn fr_db_005__duplicates_and_shuffles_rejected() {
+        assert_eq!(
+            validate_manifest(&["0001_a.sql", "0001_b.sql"]),
+            Err(ManifestError::DuplicateVersion)
+        );
+        assert_eq!(
+            validate_manifest(&["0002_b.sql", "0001_a.sql"]),
+            Err(ManifestError::OutOfOrder)
+        );
+        assert!(validate_manifest(&[])
+            .expect("empty ok")
+            .migrations
+            .is_empty());
+    }
+
+    #[test]
+    fn fr_db_005__gaps_reported_not_repaired() {
+        let manifest =
+            validate_manifest(&["0001_a.sql", "0003_c.sql", "0006_f.sql"]).expect("gaps ok");
+        assert_eq!(manifest.gaps, vec![2, 4, 5]);
+    }
+
+    #[test]
+    fn fr_db_005__danger_shapes_flagged() {
+        let truncate = assess_risk("TRUNCATE audit_log;").expect("scanned");
+        assert!(truncate.iter().any(|f| f.level == RiskLevel::Danger));
+        let drop = assess_risk("alter table t drop column c;").expect("scanned");
+        assert!(drop.iter().any(|f| f.level == RiskLevel::Danger));
+        // `drop_column` as an identifier must NOT match the DROP word.
+        let ident = assess_risk("select drop_column from t;").expect("scanned");
+        assert!(!ident.iter().any(|f| f.level == RiskLevel::Danger));
+        let wipe = assess_risk("DELETE FROM sessions;").expect("scanned");
+        assert!(wipe.iter().any(|f| f.level == RiskLevel::Danger));
+    }
+
+    #[test]
+    fn fr_db_005__scoped_writes_and_online_patterns_pass_quiet() {
+        let scoped =
+            assess_risk("DELETE FROM sessions WHERE expired_at < now();").expect("scanned");
+        assert!(!scoped.iter().any(|f| f.level == RiskLevel::Danger));
+        let concurrent = assess_risk("CREATE INDEX CONCURRENTLY idx ON t (c);").expect("scanned");
+        assert!(!concurrent.iter().any(|f| f.level == RiskLevel::Caution));
+        let plain_table = assess_risk("CREATE TABLE t (id uuid primary key);").expect("scanned");
+        assert!(plain_table.is_empty());
+    }
+
+    #[test]
+    fn fr_db_010__caution_shapes_flagged() {
+        let alter = assess_risk("ALTER TABLE t ADD COLUMN c text;").expect("scanned");
+        assert!(alter.iter().any(|f| f.level == RiskLevel::Caution));
+        let index = assess_risk("CREATE INDEX idx ON t (c);").expect("scanned");
+        assert!(index.iter().any(|f| f.level == RiskLevel::Caution));
+        let constraint =
+            assess_risk("ALTER TABLE t ADD CONSTRAINT c CHECK (c <> '');").expect("scanned");
+        assert!(constraint.iter().any(|f| f.level == RiskLevel::Caution));
+    }
+
+    #[test]
+    fn fr_db_005__oversized_statement_rejected() {
+        let big = "x".repeat(MAX_SQL_BYTES + 1);
+        assert_eq!(assess_risk(&big), Err(ManifestError::TooLarge));
+    }
+
+    #[test]
+    fn sec_code_08__manifest_errors_carry_no_filenames() {
+        let hostile = "0001_; DROP TABLE x--.sql";
+        let rendered = format!("{:?}", parse_filename(hostile).unwrap_err());
+        assert!(!rendered.contains("DROP"), "{rendered}");
+    }
+}

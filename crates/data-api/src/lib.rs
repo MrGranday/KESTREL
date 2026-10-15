@@ -5,21 +5,25 @@
 //! SEC-TEN-05 groundwork):
 //! - identifiers (table, columns) come from the caller's schema snapshot and
 //!   must additionally pass the charset gate — never from raw user text;
-//! - filter **values** are never rendered into SQL (this revision plans no
-//!   filters at all; `param_count` reserves the positional-binding shape the
-//!   executor will use);
+//! - filter **values** are never rendered into SQL (filters bind by
+//!   position: each conjunct consumes one `$n` placeholder; values stay with
+//!   the caller and are bound by the executor);
 //! - exactly one statement is ever produced (no `;`, no stacked queries);
-//! - everything is bounded (identifier length, column count, row limit).
+//! - everything is bounded (identifier length, column count, filter count,
+//!   row limit).
 //!
-//! Deferred (same task, later slices): filter grammar + fuzz corpus,
-//! execution via pooler with `SET LOCAL ROLE` + statement timeout, HTTP
-//! wiring, RLS allow/deny tests against real Postgres. No DB, no network,
-//! no auth decisions here — and no new dependencies (std-only, SEC-SC-01).
+//! Deferred (same task, later slices): `LIKE`/pattern ops with escaping +
+//! fuzz corpus, execution via pooler with `SET LOCAL ROLE` + statement
+//! timeout, HTTP wiring, RLS allow/deny tests against real Postgres. No DB,
+//! no network, no auth decisions here — and no new dependencies (std-only,
+//! SEC-SC-01).
 
 /// Postgres `NAMEDATALEN - 1`: identifiers longer than this cannot exist.
 pub const MAX_IDENTIFIER_LEN: usize = 63;
 /// Max columns per planned statement (bounded serialise groundwork).
 pub const MAX_COLUMNS: usize = 64;
+/// Max `WHERE` conjuncts per planned statement (filter-bomb protection).
+pub const MAX_FILTERS: usize = 16;
 /// Max rows per planned statement (endpoint page caps arrive later).
 pub const MAX_LIMIT: u64 = 1000;
 
@@ -36,13 +40,15 @@ pub enum PlanError {
     BadIdentifier,
     /// No columns requested, or more than [`MAX_COLUMNS`].
     BadColumnSet,
+    /// More than [`MAX_FILTERS`] `WHERE` conjuncts.
+    TooManyFilters,
     /// Limit outside `1..=[MAX_LIMIT]`.
     BadLimit,
 }
 
-/// Planned query. `sql` carries `$n` placeholders only for future filters;
-/// this revision emits `param_count: 0`. Values always stay with the caller
-/// and are bound positionally by the executor — never interpolated.
+/// Planned query. `sql` carries one `$n` placeholder per [`Filter`]
+/// conjunct, numbered left to right from `$1`. Values always stay with the
+/// caller and are bound positionally by the executor — never interpolated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannedQuery {
     pub sql: String,
@@ -66,6 +72,68 @@ pub fn is_safe_identifier(name: &str) -> bool {
         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
+/// Allow-listed comparison operators (FR-API-003). Rendered into SQL from
+/// the enum only — never from caller text (see [`parse_filter_op`]).
+/// Pattern operators (`LIKE`/`ILIKE`) are deliberately absent: they arrive
+/// with escaping rules plus a fuzz corpus in a later slice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilterOp {
+    Eq,
+    Neq,
+    Gt,
+    Gte,
+    Lt,
+    Lte,
+}
+
+impl FilterOp {
+    fn sql(self) -> &'static str {
+        match self {
+            FilterOp::Eq => "=",
+            FilterOp::Neq => "<>",
+            FilterOp::Gt => ">",
+            FilterOp::Gte => ">=",
+            FilterOp::Lt => "<",
+            FilterOp::Lte => "<=",
+        }
+    }
+}
+
+/// Parse operator text at the API boundary. Accepts exactly
+/// `eq | neq | gt | gte | lt | lte` (canonical lowercase); anything else —
+/// `=`, `LIKE`, uppercase, trailing spaces, injected SQL — returns `None`
+/// (fail closed). Values never pass through here at all.
+pub fn parse_filter_op(text: &str) -> Option<FilterOp> {
+    match text {
+        "eq" => Some(FilterOp::Eq),
+        "neq" => Some(FilterOp::Neq),
+        "gt" => Some(FilterOp::Gt),
+        "gte" => Some(FilterOp::Gte),
+        "lt" => Some(FilterOp::Lt),
+        "lte" => Some(FilterOp::Lte),
+        _ => None,
+    }
+}
+
+/// One `WHERE` conjunct: an allow-listed column plus an operator. There is
+/// deliberately no value field — the executor binds the caller's value to
+/// the `$n` placeholder positionally, so hostile values cannot reach SQL.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Filter<'a> {
+    pub column: &'a str,
+    pub op: FilterOp,
+}
+
+fn check_column(col: &str, schema_columns: &[&str]) -> Result<(), PlanError> {
+    if !is_safe_identifier(col) {
+        return Err(PlanError::BadIdentifier);
+    }
+    if !schema_columns.contains(&col) {
+        return Err(PlanError::UnknownColumn);
+    }
+    Ok(())
+}
+
 /// Plan `SELECT <columns> FROM <table> LIMIT <limit>`.
 ///
 /// - `table` must be exactly present in `schema_tables` and charset-safe;
@@ -83,6 +151,25 @@ pub fn plan_select(
     schema_columns: &[&str],
     limit: u64,
 ) -> Result<PlannedQuery, PlanError> {
+    plan_select_where(table, columns, &[], schema_tables, schema_columns, limit)
+}
+
+/// Plan `SELECT <columns> FROM <table> WHERE <filters> LIMIT <limit>`.
+///
+/// Filter rules, in addition to [`plan_select`]:
+/// - 0..=[`MAX_FILTERS`] conjuncts, joined with `AND`;
+/// - each filter column passes [`check_column`];
+/// - each conjunct renders as `"col" <op> $n` with `$n` numbered from `$1`
+///   left to right; `param_count` equals the conjunct count so the executor
+///   binds exactly the values the plan declares — no more, no fewer.
+pub fn plan_select_where(
+    table: &str,
+    columns: &[&str],
+    filters: &[Filter<'_>],
+    schema_tables: &[&str],
+    schema_columns: &[&str],
+    limit: u64,
+) -> Result<PlannedQuery, PlanError> {
     if !is_safe_identifier(table) {
         return Err(PlanError::BadIdentifier);
     }
@@ -93,12 +180,13 @@ pub fn plan_select(
         return Err(PlanError::BadColumnSet);
     }
     for col in columns {
-        if !is_safe_identifier(col) {
-            return Err(PlanError::BadIdentifier);
-        }
-        if !schema_columns.contains(col) {
-            return Err(PlanError::UnknownColumn);
-        }
+        check_column(col, schema_columns)?;
+    }
+    if filters.len() > MAX_FILTERS {
+        return Err(PlanError::TooManyFilters);
+    }
+    for f in filters {
+        check_column(f.column, schema_columns)?;
     }
     if limit == 0 || limit > MAX_LIMIT {
         return Err(PlanError::BadLimit);
@@ -114,11 +202,26 @@ pub fn plan_select(
     }
     sql.push_str(" FROM \"");
     sql.push_str(table);
-    sql.push_str("\" LIMIT ");
+    sql.push('"');
+    if !filters.is_empty() {
+        sql.push_str(" WHERE ");
+        for (i, f) in filters.iter().enumerate() {
+            if i > 0 {
+                sql.push_str(" AND ");
+            }
+            sql.push('"');
+            sql.push_str(f.column);
+            sql.push_str("\" ");
+            sql.push_str(f.op.sql());
+            sql.push_str(" $");
+            sql.push_str(&(i + 1).to_string());
+        }
+    }
+    sql.push_str(" LIMIT ");
     sql.push_str(&limit.to_string());
     Ok(PlannedQuery {
         sql,
-        param_count: 0,
+        param_count: filters.len(),
     })
 }
 
@@ -250,5 +353,132 @@ mod tests {
         assert!(!is_safe_identifier("dot.name"));
         assert!(!is_safe_identifier("quo\"te"));
         assert!(!is_safe_identifier("UPPER"));
+    }
+
+    #[test]
+    fn fr_api_003__where_happy_path_numbered_placeholders() {
+        let (tables, cols) = schema();
+        let filters = [
+            Filter {
+                column: "name",
+                op: FilterOp::Eq,
+            },
+            Filter {
+                column: "id",
+                op: FilterOp::Gt,
+            },
+        ];
+        let q = plan_select_where("users", &["id", "name"], &filters, &tables, &cols, 50)
+            .expect("valid filtered plan");
+        assert_eq!(
+            q.sql,
+            "SELECT \"id\", \"name\" FROM \"users\" WHERE \"name\" = $1 AND \"id\" > $2 LIMIT 50",
+            "{q:?}"
+        );
+        assert_eq!(q.param_count, 2);
+    }
+
+    #[test]
+    fn fr_api_003__empty_filters_match_plain_select() {
+        let (tables, cols) = schema();
+        let via_where =
+            plan_select_where("users", &["id"], &[], &tables, &cols, 10).expect("empty ok");
+        let via_plain = plan_select("users", &["id"], &tables, &cols, 10).expect("plain ok");
+        assert_eq!(via_where, via_plain);
+    }
+
+    #[test]
+    fn fr_api_003__filter_column_must_be_allow_listed() {
+        let (tables, cols) = schema();
+        let bad_unknown = [Filter {
+            column: "password_hash",
+            op: FilterOp::Eq,
+        }];
+        assert_eq!(
+            plan_select_where("users", &["id"], &bad_unknown, &tables, &cols, 10),
+            Err(PlanError::UnknownColumn)
+        );
+        let bad_charset = [Filter {
+            column: "id; DROP TABLE users--",
+            op: FilterOp::Eq,
+        }];
+        assert_eq!(
+            plan_select_where("users", &["id"], &bad_charset, &tables, &cols, 10),
+            Err(PlanError::BadIdentifier)
+        );
+    }
+
+    #[test]
+    fn fr_api_003__op_text_allow_list_rejects_everything_else() {
+        assert_eq!(parse_filter_op("eq"), Some(FilterOp::Eq));
+        assert_eq!(parse_filter_op("neq"), Some(FilterOp::Neq));
+        assert_eq!(parse_filter_op("gt"), Some(FilterOp::Gt));
+        assert_eq!(parse_filter_op("gte"), Some(FilterOp::Gte));
+        assert_eq!(parse_filter_op("lt"), Some(FilterOp::Lt));
+        assert_eq!(parse_filter_op("lte"), Some(FilterOp::Lte));
+        // Symbols, SQL words, case variants, padding, injection — all None.
+        // Operator text can never become SQL: rendering reads the enum only.
+        for bad in [
+            "=",
+            "<>",
+            "==",
+            "like",
+            "LIKE",
+            "EQ",
+            "Eq",
+            "eq ",
+            " eq",
+            "",
+            "=; DROP TABLE users--",
+            "eq;SELECT",
+        ] {
+            assert_eq!(parse_filter_op(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn fr_api_003__all_ops_render_exact_symbols() {
+        let (tables, cols) = schema();
+        let ops = [
+            (FilterOp::Eq, "="),
+            (FilterOp::Neq, "<>"),
+            (FilterOp::Gt, ">"),
+            (FilterOp::Gte, ">="),
+            (FilterOp::Lt, "<"),
+            (FilterOp::Lte, "<="),
+        ];
+        for (op, sym) in ops {
+            let f = [Filter { column: "id", op }];
+            let q = plan_select_where("users", &["id"], &f, &tables, &cols, 10).expect("op valid");
+            assert_eq!(
+                q.sql,
+                format!("SELECT \"id\" FROM \"users\" WHERE \"id\" {sym} $1 LIMIT 10")
+            );
+            assert_eq!(q.param_count, 1);
+        }
+    }
+
+    #[test]
+    fn sec_code_07__filter_count_bounded_fail_closed() {
+        let (tables, cols) = schema();
+        let ok: Vec<Filter<'_>> = (0..MAX_FILTERS)
+            .map(|_| Filter {
+                column: "id",
+                op: FilterOp::Eq,
+            })
+            .collect();
+        let q = plan_select_where("users", &["id"], &ok, &tables, &cols, 10)
+            .expect("boundary count valid");
+        assert_eq!(q.param_count, MAX_FILTERS);
+        let too_many: Vec<Filter<'_>> = (0..MAX_FILTERS + 1)
+            .map(|_| Filter {
+                column: "id",
+                op: FilterOp::Eq,
+            })
+            .collect();
+        assert_eq!(
+            plan_select_where("users", &["id"], &too_many, &tables, &cols, 10),
+            Err(PlanError::TooManyFilters)
+        );
     }
 }

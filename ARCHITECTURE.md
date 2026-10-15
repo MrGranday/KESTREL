@@ -221,6 +221,8 @@ OpenTelemetry traces/metrics/logs in every service; structured JSON logs with re
 | 2026-10-13 | SDK-CONTRACT | Real-SDK↔live-API loopback test (health correlation, error passthrough, client-side key reject); `file:` devDep; CI matrix +sdk-js. Merged to main. |
 | 2026-10-13 | GATEWAY-KEYS | `kestrel-common::keys` (prefix parse, FR-API-014 matrix, browser guard) + gateway header parsing + 400-on-malformed-key; 9 unit tests green on CI. Merged to main. |
 | 2026-10-13 | CI-GREEN | First green Actions run (gateway-keys branch): Rust suite incl. 9 new tests + node gates pass on windows-latest (relayed). Local linker gap now covered by CI. Merged to main. |
+| 2026-10-13 | PGTAP-EMIT | Findings-to-pgTAP renderer (quote-escape, NUL reject, plan-count invariant, 14 tests green). Leading-index rule + parser engine still deferred. UNCOMMITTED. |
+| 2026-10-15 | DATA-API-SCAFFOLD | `crates/data-api` pure `plan_select` (FR-API-002/003 partial): schema allow-list + `[a-z0-9_]` charset gate + single-statement + bounds (63/64/1000); values never rendered (param shape reserved); 7 tests written, `cargo fmt/clippy/check` green, execution pending CI. Filters/execution/HTTP/RLS deferred. UNCOMMITTED on `task/P1-E03-T02-data-api-scaffold`. |
 | 2026-10-13 | GATEWAY-401 | Secret-from-browser → 401 `auth.invalid_credentials` wired in gateway (SRS §19.2 defence-in-depth; health stays public). Merged to main (PR #1). |
 | 2026-10-13 | CI-GREEN-2 | Second green run (browser-guard branch): 401 matrix + all suites pass (relayed). Merged to main (PR #1). |
 | 2026-10-13 | RATE-LIMITS | Gateway token bucket (100 burst/10rps per IP, deny-when-full, health exempt) + 429 `gateway.rate_limited` (retryable) with `Retry-After`. Merged to main (PR #1). |

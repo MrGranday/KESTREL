@@ -79,7 +79,7 @@ await describe("typed select builder (FR-DX-002)", async () => {
         client()
           .from<Doc>(schema())
           .select("id")
-          .where("id", "like" as never, "x"),
+          .where("id", "regexp" as never, "x"),
       /client\.invalid_config/,
     );
     assert.throws(
@@ -90,6 +90,19 @@ await describe("typed select builder (FR-DX-002)", async () => {
           .orderBy("id", "ASC" as never),
       /client\.invalid_config/,
     );
+  });
+
+  await it("fr_dx_002__like_ops_accepted_with_opaque_pattern", () => {
+    const descriptor = client()
+      .from<Doc>(schema())
+      .select("id")
+      .where("title", "like", "pre%")
+      .where("title", "ilike", "%post")
+      .build();
+    assert.deepEqual(descriptor.filters, [
+      { column: "title", op: "like", value: "pre%" },
+      { column: "title", op: "ilike", value: "%post" },
+    ]);
   });
 
   await it("fr_dx_002__empty_select_and_limit_bounds_rejected", () => {

@@ -19,6 +19,8 @@
  * drive an index scan — SRS FR-DB-011).
  */
 
+import { parseSource } from "./parse.ts";
+
 const MAX_STATEMENT_LENGTH = 1_048_576;
 const MAX_DEFS = 1000;
 const MAX_INDEXES_PER_DEF = 64;
@@ -81,7 +83,13 @@ function checkStatement(value: unknown): string {
 
 function tableOf(statement: string): string | undefined {
   const match = /\bon\s+([a-z_][a-z0-9_.]*)/i.exec(statement);
-  return match?.[1];
+  if (match?.[1] !== undefined) {
+    return match[1];
+  }
+  // Regex path misses quoted/odd names (`ON "my table"`): the focused
+  // parser reads real identifiers. Null (unparseable) keeps undefined.
+  const parsed = parseSource(statement);
+  return parsed?.table ?? undefined;
 }
 
 function isCreatePolicy(statement: string): boolean {

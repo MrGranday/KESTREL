@@ -175,4 +175,48 @@ await describe("control-plane in-memory store (P1-E02-T01)", async () => {
     assert.equal(audit.length, 1);
     assert.equal(audit[0]?.action, "project.active");
   });
+
+  await it("fr_pl_001__list_projects_pages_with_keyset_cursor_scoped_to_org", () => {
+    const s = store();
+    const org = s.createOrg({ name: "a" }, NOW);
+    const other = s.createOrg({ name: "b" }, NOW);
+    const ids = [0, 1, 2].map(
+      (i) => s.createProject({ orgId: org.id, name: `p${i}`, tier: "S" }, NOW + i).id,
+    );
+    // A project in a different org must never appear in this org's page.
+    s.createProject({ orgId: other.id, name: "foreign", tier: "S" }, NOW + 3);
+
+    const first = s.listProjects(org.id, 2);
+    assert.deepEqual(
+      first.items.map((p) => p.id),
+      ids.slice(0, 2),
+    );
+    assert.equal(first.nextCursor, ids[1]);
+
+    const second = s.listProjects(org.id, 2, first.nextCursor);
+    assert.deepEqual(
+      second.items.map((p) => p.id),
+      [ids[2]],
+    );
+    assert.equal(second.nextCursor, null);
+
+    const empty = s.listProjects(s.createOrg({ name: "c" }, NOW).id, 10);
+    assert.deepEqual(empty, { items: [], nextCursor: null });
+  });
+
+  await it("sec_code_07__list_projects_rejects_unknown_org_and_foreign_cursor", () => {
+    const s = store();
+    const org = s.createOrg({ name: "a" }, NOW);
+    const other = s.createOrg({ name: "b" }, NOW);
+    const mine = s.createProject({ orgId: org.id, name: "1", tier: "S" }, NOW);
+    const foreign = s.createProject({ orgId: other.id, name: "2", tier: "S" }, NOW);
+    assert.throws(() => s.listProjects("missing", 10), InputError);
+    assert.throws(() => s.listProjects("", 10), InputError);
+    assert.throws(() => s.listProjects(org.id, 0), InputError);
+    // A cursor that names a project from another org is not a valid position.
+    assert.throws(() => s.listProjects(org.id, 10, foreign.id), InputError);
+    assert.throws(() => s.listProjects(org.id, 10, "nope"), InputError);
+    // The org's own project id is a valid cursor (empty following page).
+    assert.deepEqual(s.listProjects(org.id, 10, mine.id), { items: [], nextCursor: null });
+  });
 });

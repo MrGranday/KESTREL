@@ -278,6 +278,30 @@ export class ControlStore {
   }
 
   /**
+   * Insertion-ordered page of one organisation's projects (keyset cursor =
+   * last project id). The organisation must exist and a cursor must name a
+   * project that belongs to it (a foreign or unknown id fails closed),
+   * mirroring {@link listOrgs}.
+   */
+  listProjects(orgId: unknown, limit: unknown, cursor?: unknown): Page<StoredProject> {
+    const org = checkId(orgId);
+    if (!this.orgs.has(org)) {
+      throw fail();
+    }
+    const size = clampPageSize(limit);
+    const after = cursor === undefined ? null : checkId(cursor);
+    const all = [...this.byId.values()].filter((project) => project.orgId === org);
+    const start = after === null ? 0 : all.findIndex((project) => project.id === after) + 1;
+    if (after !== null && start === 0) {
+      throw fail();
+    }
+    const items = all.slice(start, start + size);
+    const last = items.at(-1);
+    const more = start + items.length < all.length;
+    return { items, nextCursor: more && last !== undefined ? last.id : null };
+  }
+
+  /**
    * Apply a lifecycle transition to the project with public `ref`. Real
    * transitions bump `generation` and append an audit record; idempotent
    * same-state replays change nothing (no audit spam, no generation bump).

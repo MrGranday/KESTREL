@@ -14,6 +14,7 @@ mod args;
 mod commands;
 mod completion;
 
+use kestrel_cli::login;
 use std::io::Write;
 
 fn main() {
@@ -49,6 +50,7 @@ fn run(options: args::Options) -> i32 {
         args::Command::Init { dir } => commands::init(&dir).map(Outcome::Report),
         args::Command::Status { dir } => commands::status(&dir).map(Outcome::Report),
         args::Command::MigratePlan { dir } => commands::migrate_plan(&dir).map(Outcome::Plan),
+        args::Command::Login => commands::login().map(Outcome::Login),
     };
     match outcome {
         Ok(Outcome::Report(report)) => {
@@ -59,6 +61,10 @@ fn run(options: args::Options) -> i32 {
             print_plan(&plan, options.json);
             0
         }
+        Ok(Outcome::Login(outcome)) => {
+            print_login(&outcome, options.json);
+            0
+        }
         Err(error) => {
             print_error(&error, options.json);
             1
@@ -66,17 +72,19 @@ fn run(options: args::Options) -> i32 {
     }
 }
 
-/// The two printable successes. Kept distinct (not one struct) so a
-/// `status` report can never be mistaken for a migration plan.
+/// The printable successes. Kept distinct (not one struct) so a
+/// `status` report can never be mistaken for a migration plan or login
+/// outcome.
 enum Outcome {
     Report(commands::Report),
     Plan(commands::PlanReport),
+    Login(login::LoginOutcome),
 }
 
 fn print_help(json: bool) {
     if json {
         println!(
-            "{{\"ok\":true,\"commands\":[\"init\",\"status\",\"migrate plan\",\"completions\"],\"flags\":[\"--json\",\"--help\",\"--version\"]}}"
+            "{{\"ok\":true,\"commands\":[\"init\",\"status\",\"login\",\"migrate plan\",\"completions\"],\"flags\":[\"--json\",\"--help\",\"--version\"]}}"
         );
     } else {
         println!("kestrel — project CLI (scaffold)");
@@ -86,6 +94,7 @@ fn print_help(json: bool) {
         println!("Commands:");
         println!("  init [dir]            Create a project directory with kestrel.json");
         println!("  status [dir]          Show project status from kestrel.json");
+        println!("  login                 Authenticate via the device flow");
         println!("  migrate plan [dir]    Dry-run migration manifest + risk report");
         println!("  completions <shell>   Print shell completion (bash|zsh|fish|powershell)");
         println!();
@@ -157,6 +166,22 @@ fn print_plan(plan: &commands::PlanReport, json: bool) {
         for finding in &plan.findings {
             println!("[{}] {}: {}", finding.level, finding.file, finding.reason);
         }
+    }
+}
+
+/// Render a login outcome. Deliberately never prints the token (SEC-LOG-01):
+/// only the terminal state is shown.
+fn print_login(outcome: &login::LoginOutcome, json: bool) {
+    let (ok, state) = match outcome {
+        login::LoginOutcome::Pending => (false, "pending"),
+        login::LoginOutcome::Authorized(_) => (true, "authorized"),
+        login::LoginOutcome::Denied => (false, "denied"),
+        login::LoginOutcome::Expired => (false, "expired"),
+    };
+    if json {
+        println!("{{\"ok\":{ok},\"status\":\"{state}\"}}");
+    } else {
+        println!("login: {state}");
     }
 }
 

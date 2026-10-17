@@ -13,13 +13,13 @@ use crate::args::ShellKind;
 /// completion scripts). Test-only: the scripts above are static text, so
 /// this exists to assert they never drift from the implemented commands.
 #[cfg(test)]
-const COMMANDS: &[&str] = &["init", "status", "migrate", "completions"];
+const COMMANDS: &[&str] = &["init", "status", "login", "migrate", "completions"];
 
 /// Bash completion: complete the first word with the command list and add
 /// the global flags. `complete` with `-W` splits on whitespace.
 const BASH: &str = r#"# kestrel bash completion (FR-DX-009)
 _kestrel() {
-    local words="init status migrate completions --json --help --version"
+    local words="init status login migrate completions --json --help --version"
     COMPREPLY=( $(compgen -W "${words}" -- "${COMP_WORDS[COMP_CWORD]}") )
 }
 complete -F _kestrel kestrel
@@ -30,7 +30,7 @@ const ZSH: &str = r#"#compdef kestrel
 # kestrel zsh completion (FR-DX-009)
 _kestrel() {
     local -a commands
-    commands=(init status migrate completions)
+    commands=(init status login migrate completions)
     _arguments \
         '--json[Machine-readable output]' \
         '--help[Show help]' \
@@ -43,7 +43,7 @@ compdef _kestrel kestrel
 
 /// Fish completion: silence file completion, offer the commands and flags.
 const FISH: &str = r#"# kestrel fish completion (FR-DX-009)
-complete -c kestrel -f -a "init status migrate completions" -d "kestrel command"
+complete -c kestrel -f -a "init status login migrate completions" -d "kestrel command"
 complete -c kestrel -l json -d "Machine-readable output"
 complete -c kestrel -l help -s h -d "Show help"
 complete -c kestrel -l version -s V -d "Show version"
@@ -53,7 +53,7 @@ complete -c kestrel -l version -s V -d "Show version"
 const POWERSHELL: &str = r#"# kestrel PowerShell completion (FR-DX-009)
 Register-ArgumentCompleter -Native -CommandName kestrel -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
-    @('init', 'status', 'migrate', 'completions', '--json', '--help', '--version') |
+    @('init', 'status', 'login', 'migrate', 'completions', '--json', '--help', '--version') |
         Where-Object { $_ -like "$wordToComplete*" } |
         ForEach-Object { [System.Management.Automation.CompletionResult]::new($_) }
 }

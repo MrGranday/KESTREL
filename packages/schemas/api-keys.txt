@@ -1,0 +1,38 @@
+# Shared API-key contract fixture (SRS §19.2, FR-API-013/014).
+#
+# Consumed by BOTH implementations so the two cannot drift:
+#   - Rust: crates/common/src/keys.rs        (include_str!)
+#   - TS:   services/control-plane/test/key-contract.test.ts
+#
+# Format: tab-separated fields, one case per line. Lines starting with '#'
+# and blank lines are ignored by both loaders.
+# Tokens: <EMPTY> = the empty string; <OVERLONG> = 300 'x' characters.
+#
+# parse <input> <expected: publishable|secret|ERROR>
+parse	sb_publishable_abc123	publishable
+parse	sb_secret_xyz789secret	secret
+parse	sb_publishable_	ERROR
+parse	sb_secret_	ERROR
+parse	sb_public_x	ERROR
+parse	SB_SECRET_upper	ERROR
+parse	bearer xyz	ERROR
+parse	<EMPTY>	ERROR
+parse	<OVERLONG>	ERROR
+#
+# role <kind: publishable|secret> <user-token: true|false> <expected: anon|authenticated|service_role>
+role	publishable	false	anon
+role	publishable	true	authenticated
+role	secret	false	service_role
+role	secret	true	authenticated
+#
+# browser <user-agent> <expected: true|false>
+browser	Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0	true
+browser	Mozilla/5.0 (iPhone) Safari/604.1	true
+browser	curl/8.0.1	false
+browser	postmanruntime/7.36	false
+browser	<EMPTY>	false
+#
+# guard <kind> <user-agent> <expected: OK|auth.invalid_credentials>
+guard	secret	Mozilla/5.0 Chrome/120.0	auth.invalid_credentials
+guard	secret	curl/8.0.1	OK
+guard	publishable	Mozilla/5.0 Chrome/120.0	OK

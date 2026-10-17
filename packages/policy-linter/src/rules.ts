@@ -17,11 +17,11 @@
  * improves — never silently drops.
  *
  * Limits (documented, not hidden): the expression rules are still pattern
- * matching over the body text (comments *inside* USING/WITH CHECK can fool
- * them, and view detection falls back to text on unparsed shapes). Every
- * rule has a true/false-positive test; an empty result means "no findings
- * from these rules", never "this policy is safe". The full expression engine
- * (simulator, generated tests) is Phase-2 work.
+ * matching over the (comment-free) body text — string/quoting exotica inside
+ * a value can still fool them, and view detection falls back to text on
+ * unparsed shapes. Every rule has a true/false-positive test; an empty result
+ * means "no findings from these rules", never "this policy is safe". The full
+ * expression engine (simulator, generated tests) is Phase-2 work.
  *
  * The `missing-leading-index` rule additionally needs index metadata
  * (`PolicyDef.indexes`): without it the rule stays silent rather than
@@ -30,7 +30,7 @@
  * drive an index scan — SRS FR-DB-011).
  */
 
-import { parseSource } from "./parse.ts";
+import { parseSource, stripComments } from "./parse.ts";
 import type { ParsedPolicy, ParsedView } from "./parse.ts";
 
 const MAX_STATEMENT_LENGTH = 1_048_576;
@@ -435,7 +435,7 @@ function policyExpressionText(parsed: ParsedPolicy): string {
  */
 function uidColumnsOf(statement: string): string[] {
   const parsed = parseSource(statement);
-  const body = parsed?.kind === "policy" ? policyExpressionText(parsed) : statement;
+  const body = parsed?.kind === "policy" ? stripComments(policyExpressionText(parsed)) : statement;
   return uidEqualityColumns(body);
 }
 
@@ -446,8 +446,9 @@ function lintPolicyStatement(statement: string, parsed: ParsedPolicy | null): Fi
   const table = parsed?.table ?? tableOf(statement);
   const operation = parsed !== null ? (parsed.command ?? "all") : forOperation(statement);
   const hasTo = parsed !== null ? parsed.roles.length > 0 : hasToClause(statement);
-  // Expression rules see only the policy body when the parser succeeded.
-  const body = parsed !== null ? policyExpressionText(parsed) : statement;
+  // Expression rules see only the (comment-free) policy body when the
+  // parser succeeded; comments inside USING/WITH CHECK cannot fool them.
+  const body = parsed !== null ? stripComments(policyExpressionText(parsed)) : statement;
 
   if (!hasTo) {
     findings.push({

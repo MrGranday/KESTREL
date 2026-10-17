@@ -159,6 +159,83 @@ export function tokenize(input: string): Token[] | null {
   return tokens;
 }
 
+/**
+ * Return a copy of `input` with line and block comments replaced by a single
+ * space, preserving everything else verbatim. String literals, quoted
+ * identifiers, and dollar-quoted bodies are copied through untouched, so
+ * comment markers inside them are never mistaken for comments (a naive
+ * regex stripper would). Linear single pass; no I/O, bounded.
+ *
+ * Used by the expression rules so a comment *inside* `USING`/`WITH CHECK`
+ * cannot fool them (comments before the body are already excluded by the
+ * parser). An unterminated block comment is left as-is (fail closed to the
+ * pre-strip behavior rather than dropping the tail).
+ */
+export function stripComments(input: string): string {
+  const out: string[] = [];
+  const n = input.length;
+  let i = 0;
+  while (i < n) {
+    const ch = input[i] ?? "";
+    if (ch === "-" && input[i + 1] === "-") {
+      out.push(" ");
+      i += 2;
+      while (i < n && input[i] !== "\n") {
+        i++;
+      }
+      continue;
+    }
+    if (ch === "/" && input[i + 1] === "*") {
+      const close = input.indexOf("*/", i + 2);
+      if (close === -1) {
+        out.push(input.slice(i));
+        break;
+      }
+      out.push(" ");
+      i = close + 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      const start = i;
+      i++;
+      while (i < n) {
+        if (input[i] === ch) {
+          if (input[i + 1] === ch) {
+            i += 2;
+            continue;
+          }
+          i++;
+          break;
+        }
+        i++;
+      }
+      out.push(input.slice(start, i));
+      continue;
+    }
+    if (ch === "$") {
+      const tagEnd = input.indexOf("$", i + 1);
+      if (tagEnd !== -1) {
+        const tag = input.slice(i, tagEnd + 1);
+        if (/^\$[A-Za-z_][A-Za-z0-9_]*\$$/.test(tag)) {
+          const bodyEnd = input.indexOf(tag, tagEnd + 1);
+          if (bodyEnd !== -1) {
+            const end = bodyEnd + tag.length;
+            out.push(input.slice(i, end));
+            i = end;
+            continue;
+          }
+        }
+      }
+      out.push(ch);
+      i++;
+      continue;
+    }
+    out.push(ch);
+    i++;
+  }
+  return out.join("");
+}
+
 interface Cursor {
   readonly tokens: Token[];
   readonly input: string;

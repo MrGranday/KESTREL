@@ -15,6 +15,13 @@
  */
 
 import { InputError } from "./errors.ts";
+import {
+  beginRotation,
+  createRecord as createKeyRecord,
+  isUsable as isKeyRecordUsable,
+  revoke as revokeKeyRecord,
+  type KeyRecord,
+} from "./key-lifecycle.ts";
 import { clampPageSize } from "./pagination.ts";
 import {
   createProject,
@@ -34,6 +41,7 @@ export const DEFAULT_REGION = "eu-central-1";
 
 export const MAX_ORGS = 100_000;
 export const MAX_PROJECTS = 1_000_000;
+export const MAX_KEYS = 1_000_000;
 export const MAX_AUDIT = 1_000_000;
 const MAX_ORG_NAME = 128;
 const MAX_REGION = 32;
@@ -82,6 +90,7 @@ export interface ControlStoreOptions {
   readonly newRef?: () => string;
   readonly maxOrgs?: number;
   readonly maxProjects?: number;
+  readonly maxKeys?: number;
   readonly maxAudit?: number;
 }
 
@@ -187,11 +196,13 @@ export class ControlStore {
   private readonly orgs = new Map<string, OrgRecord>();
   private readonly byRef = new Map<string, StoredProject>();
   private readonly byId = new Map<string, StoredProject>();
+  private readonly keys = new Map<string, KeyRecord>();
   private readonly auditLog: AuditRecord[] = [];
   private readonly newId: () => string;
   private readonly newRef: () => string;
   private readonly maxOrgs: number;
   private readonly maxProjects: number;
+  private readonly maxKeys: number;
   private readonly maxAudit: number;
 
   constructor(options: ControlStoreOptions = {}) {
@@ -199,6 +210,7 @@ export class ControlStore {
     this.newRef = options.newRef ?? defaultNewRef;
     this.maxOrgs = checkBound(options.maxOrgs ?? MAX_ORGS, MAX_ORGS);
     this.maxProjects = checkBound(options.maxProjects ?? MAX_PROJECTS, MAX_PROJECTS);
+    this.maxKeys = checkBound(options.maxKeys ?? MAX_KEYS, MAX_KEYS);
     this.maxAudit = checkBound(options.maxAudit ?? MAX_AUDIT, MAX_AUDIT);
   }
 
@@ -299,6 +311,104 @@ export class ControlStore {
     const last = items.at(-1);
     const more = start + items.length < all.length;
     return { items, nextCursor: more && last !== undefined ? last.id : null };
+  }
+
+  /**
+   * Create API-key metadata for an existing project (SRS §11.2 key metadata;
+   * FR-API-011/FR-PL-004). Material (hashing, prefix secret) is never stored
+   * here — only the metadata the lifecycle transitions operate on. The id is
+   * generated and re-validated; the referenced project must exist (fail closed).
+   */
+  createKey(input: unknown, now: unknown): KeyRecord {
+    if (!isRecord(input)) {
+      throw fail();
+    }
+    const projectId = checkId(input.projectId);
+    if (!this.byId.has(projectId)) {
+      throw fail();
+    }
+    const at = checkTime(now);
+    checkCapacity(this.keys.size, this.maxKeys);
+    const id = checkId(this.newId());
+    if (this.keys.has(id)) {
+      throw fail();
+    }
+    const key = createKeyRecord({ id, projectId, kind: input.kind, name: input.name }, at);
+    this.keys.set(key.id, key);
+    this.record({ actor: "system", action: "key.created", target: key.id, at });
+    return key;
+  }
+
+  getKey(id: unknown): KeyRecord | undefined {
+    return this.keys.get(checkId(id));
+  }
+
+  /**
+   * Insertion-ordered page of one project's keys (keyset cursor = last key
+   * id). The project must exist and a cursor must name a key that belongs to
+   * it (a foreign or unknown id fails closed).
+   */
+  listKeys(projectId: unknown, limit: unknown, cursor?: unknown): Page<KeyRecord> {
+    const project = checkId(projectId);
+    if (!this.byId.has(project)) {
+      throw fail();
+    }
+    const size = clampPageSize(limit);
+    const after = cursor === undefined ? null : checkId(cursor);
+    const all = [...this.keys.values()].filter((key) => key.projectId === project);
+    const start = after === null ? 0 : all.findIndex((key) => key.id === after) + 1;
+    if (after !== null && start === 0) {
+      throw fail();
+    }
+    const items = all.slice(start, start + size);
+    const last = items.at(-1);
+    const more = start + items.length < all.length;
+    return { items, nextCursor: more && last !== undefined ? last.id : null };
+  }
+
+  /** Whether a known key authorises traffic at `now` (grace-aware). */
+  isKeyUsable(id: unknown, now: unknown): boolean {
+    const current = this.getKey(id);
+    if (current === undefined) {
+      throw fail();
+    }
+    return isKeyRecordUsable(current, now);
+  }
+
+  /**
+   * Start rotation (FR-API-011): active → retiring with a bounded grace
+   * window. The key must exist and be active (double rotation fails closed).
+   */
+  rotateKey(id: unknown, actor: unknown, now: unknown, graceMs: unknown): KeyRecord {
+    const current = this.getKey(id);
+    if (current === undefined) {
+      throw fail();
+    }
+    const who = checkId(actor);
+    const at = checkTime(now);
+    const rotated = beginRotation(current, at, graceMs);
+    this.keys.set(rotated.id, rotated);
+    this.record({ actor: who, action: "key.rotated", target: rotated.id, at });
+    return rotated;
+  }
+
+  /**
+   * Revoke a key now. Idempotent: revoking an already-revoked key is a no-op
+   * success and writes no second audit record.
+   */
+  revokeKey(id: unknown, actor: unknown, now: unknown): KeyRecord {
+    const current = this.getKey(id);
+    if (current === undefined) {
+      throw fail();
+    }
+    const who = checkId(actor);
+    const at = checkTime(now);
+    const revoked = revokeKeyRecord(current);
+    if (revoked !== current) {
+      this.keys.set(revoked.id, revoked);
+      this.record({ actor: who, action: "key.revoked", target: revoked.id, at });
+    }
+    return revoked;
   }
 
   /**

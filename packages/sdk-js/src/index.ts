@@ -21,12 +21,23 @@ export {
   newRequestId,
 } from "./client.ts";
 export type { ClientConfig, HttpMethod, RequestOptions, SdkResponse } from "./client.ts";
-export { FILTER_OPERATORS, SORT_DIRECTIONS, SelectBuilder } from "./resources.ts";
+export {
+  FILTER_OPERATORS,
+  MUTATION_OPERATIONS,
+  MutationBuilder,
+  SORT_DIRECTIONS,
+  SelectBuilder,
+} from "./resources.ts";
 export type {
+  DeleteDescriptor,
   FilterOperator,
+  InsertDescriptor,
+  MutationDescriptor,
+  MutationOperation,
   ResourceFilter,
   ResourceOrder,
   SelectDescriptor,
   SortDirection,
   TableSchema,
+  UpdateDescriptor,
 } from "./resources.ts";

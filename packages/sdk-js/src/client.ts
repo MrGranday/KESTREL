@@ -19,7 +19,7 @@
  */
 
 import { KestrelSdkError, parseErrorBody } from "./errors.ts";
-import { SelectBuilder } from "./resources.ts";
+import { MutationBuilder, SelectBuilder } from "./resources.ts";
 import type { TableSchema } from "./resources.ts";
 
 /** Header names mandated by SRS §19.2 / §11.4. */
@@ -241,6 +241,31 @@ export class KestrelClient {
    */
   from<Row extends object>(schema: TableSchema<Row>): SelectBuilder<Row> {
     return new SelectBuilder(schema);
+  }
+
+  /**
+   * Start a typed INSERT. `record` keys are the target columns (schema
+   * members only); values stay opaque (bound server-side). Add optional
+   * `.returning(...)` then call `.build()`.
+   */
+  insert<Row extends object>(schema: TableSchema<Row>, record: Partial<Row>): MutationBuilder<Row> {
+    return new MutationBuilder("insert", schema, record);
+  }
+
+  /**
+   * Start a typed UPDATE. `record` keys are the `SET` columns; at least one
+   * `.where(...)` is required before `.build()` (full-table updates refused).
+   */
+  update<Row extends object>(schema: TableSchema<Row>, record: Partial<Row>): MutationBuilder<Row> {
+    return new MutationBuilder("update", schema, record);
+  }
+
+  /**
+   * Start a typed DELETE. At least one `.where(...)` is required before
+   * `.build()` (full-table deletes refused).
+   */
+  delete<Row extends object>(schema: TableSchema<Row>): MutationBuilder<Row> {
+    return new MutationBuilder("delete", schema);
   }
 
   /** Perform a request. Never places the API key in the URL, errors, or logs. */

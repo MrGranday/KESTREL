@@ -1,8 +1,9 @@
 #![forbid(unsafe_code)]
 //! Data API planner stub — P1-E03-T02 (FR-API-002/003, FR-DB-002/003 partial).
 //!
-//! Pure one-statement `SELECT` planner. Security contract (SEC-CODE-01/02,
-//! SEC-TEN-05 groundwork):
+//! Pure one-statement SQL planner: `SELECT` (with filters, sorting, keyset
+//! seek) plus `INSERT` / `UPDATE` / `DELETE`. Security contract
+//! (SEC-CODE-01/02, SEC-TEN-05 groundwork):
 //! - identifiers (table, columns) come from the caller's schema snapshot and
 //!   must additionally pass the charset gate — never from raw user text;
 //! - filter **values** are never rendered into SQL (filters bind by
@@ -10,13 +11,16 @@
 //!   the caller and are bound by the executor);
 //! - exactly one statement is ever produced (no `;`, no stacked queries);
 //! - everything is bounded (identifier length, column count, filter count,
-//!   sort-key count, row limit).
+//!   sort-key count, row limit);
+//! - `UPDATE`/`DELETE` require a `WHERE` conjunct: full-table mutation is
+//!   refused (fail closed, ER-SF-008).
 //!
 //! Deferred (same task, later slices): literal-match escaping helpers +
-//! fuzz corpus, multi-column keysets (row-value syntax), execution via
-//! pooler with `SET LOCAL ROLE` + statement timeout, HTTP wiring, RLS
-//! allow/deny tests against real Postgres. No DB, no network, no auth
-//! decisions here — and no new dependencies (std-only, SEC-SC-01).
+//! fuzz corpus, multi-column keysets (row-value syntax), `INSERT ... ON
+//! CONFLICT` upsert, execution via pooler with `SET LOCAL ROLE` + statement
+//! timeout, HTTP wiring, RLS allow/deny tests against real Postgres. No DB,
+//! no network, no auth decisions here — and no new dependencies (std-only,
+//! SEC-SC-01).
 
 /// Postgres `NAMEDATALEN - 1`: identifiers longer than this cannot exist.
 pub const MAX_IDENTIFIER_LEN: usize = 63;
@@ -56,6 +60,14 @@ pub enum PlanError {
     KeysetOrderMismatch,
     /// Limit outside `1..=[MAX_LIMIT]`.
     BadLimit,
+    /// `UPDATE`/`DELETE` planned without any `WHERE` conjunct. Full-table
+    /// mutation is the classic destructive accident (ER-SF-008), so the
+    /// planner refuses it rather than offer an "all rows" switch.
+    MissingFilter,
+    /// The same target column appears twice in an `INSERT` column list or an
+    /// `UPDATE ... SET` list. That is invalid or ambiguous SQL; reject it
+    /// instead of letting the database guess which one wins.
+    DuplicateColumn,
 }
 
 /// Planned query. `sql` carries one `$n` placeholder per [`Filter`]
@@ -327,20 +339,7 @@ pub fn plan_select_full(
     for col in columns {
         check_column(col, schema.columns)?;
     }
-    if filters.len() > MAX_FILTERS {
-        return Err(PlanError::TooManyFilters);
-    }
-    for f in filters {
-        check_column(f.column, schema.columns)?;
-        // Arity lives on the operator: only `IN` carries a count, and it
-        // must be a real list (empty lists match nothing-or-everything by
-        // dialect — refused outright instead of guessed).
-        if let FilterOp::In(count) = f.op {
-            if count == 0 || count > MAX_IN_LIST {
-                return Err(PlanError::BadInList);
-            }
-        }
-    }
+    check_filters(filters, schema, false)?;
     if order.len() > MAX_SORT_KEYS {
         return Err(PlanError::TooManySortKeys);
     }
@@ -373,47 +372,14 @@ pub fn plan_select_full(
     sql.push('"');
     if !filters.is_empty() {
         sql.push_str(" WHERE ");
-        // Running placeholder counter: single-value ops consume one,
-        // `IN` lists consume their whole count consecutively.
-        let mut next_param = 1usize;
-        for (i, f) in filters.iter().enumerate() {
-            if i > 0 {
-                sql.push_str(" AND ");
-            }
-            sql.push('"');
-            sql.push_str(f.column);
-            sql.push_str("\" ");
-            sql.push_str(f.op.sql());
-            if let FilterOp::In(count) = f.op {
-                sql.push_str(" (");
-                for k in 0..count {
-                    if k > 0 {
-                        sql.push_str(", ");
-                    }
-                    sql.push('$');
-                    sql.push_str(&(next_param + k).to_string());
-                }
-                sql.push(')');
-                next_param += count;
-            } else if matches!(f.op, FilterOp::IsNull | FilterOp::IsNotNull) {
-                // Null tests bind nothing: no placeholder, no param.
-            } else {
-                sql.push_str(" $");
-                sql.push_str(&next_param.to_string());
-                sql.push_str(f.op.suffix());
-                next_param += 1;
-            }
-        }
     }
-    // Total filter params (keyset seeks bind right after them).
-    let filter_params: usize = filters
-        .iter()
-        .map(|f| match f.op {
-            FilterOp::In(count) => count,
-            FilterOp::IsNull | FilterOp::IsNotNull => 0,
-            _ => 1,
-        })
-        .sum();
+    // Render conjuncts (shared with the mutation planners) and count the
+    // total filter params: keyset seeks bind right after them.
+    let filter_params = if filters.is_empty() {
+        0
+    } else {
+        append_filter_conjuncts(&mut sql, filters, 1)
+    };
     if let Some(bound) = keyset {
         // First sort key exists here (coupling checked above): its direction
         // picks the seek operator. The value binds to the next placeholder.
@@ -452,6 +418,238 @@ pub fn plan_select_full(
         sql,
         param_count: filter_params + usize::from(keyset.is_some()),
     })
+}
+
+/// Validate a `WHERE` conjunct list. Arity lives on the operator: only `IN`
+/// carries a count, and it must be a real list (empty lists match
+/// nothing-or-everything by dialect — refused outright instead of guessed).
+/// `require_one` is set by `UPDATE`/`DELETE`, where an empty `WHERE` would
+/// affect every row ([`PlanError::MissingFilter`]).
+fn check_filters(
+    filters: &[Filter<'_>],
+    schema: &Schema<'_>,
+    require_one: bool,
+) -> Result<(), PlanError> {
+    if filters.len() > MAX_FILTERS {
+        return Err(PlanError::TooManyFilters);
+    }
+    if require_one && filters.is_empty() {
+        return Err(PlanError::MissingFilter);
+    }
+    for f in filters {
+        check_column(f.column, schema.columns)?;
+        if let FilterOp::In(count) = f.op {
+            if count == 0 || count > MAX_IN_LIST {
+                return Err(PlanError::BadInList);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Render `"col" <op> $n …` conjuncts joined by `AND`, numbering from
+/// `start`. Returns the number of bound values consumed. Values are never
+/// rendered; the executor binds them positionally. One place owns the
+/// numbering rules shared by the SELECT and mutation planners.
+fn append_filter_conjuncts(sql: &mut String, filters: &[Filter<'_>], start: usize) -> usize {
+    let mut next = start;
+    for (i, f) in filters.iter().enumerate() {
+        if i > 0 {
+            sql.push_str(" AND ");
+        }
+        sql.push('"');
+        sql.push_str(f.column);
+        sql.push_str("\" ");
+        sql.push_str(f.op.sql());
+        match f.op {
+            FilterOp::In(count) => {
+                sql.push_str(" (");
+                for k in 0..count {
+                    if k > 0 {
+                        sql.push_str(", ");
+                    }
+                    sql.push('$');
+                    sql.push_str(&(next + k).to_string());
+                }
+                sql.push(')');
+                next += count;
+            }
+            // Null tests bind nothing: no placeholder, no param.
+            FilterOp::IsNull | FilterOp::IsNotNull => {}
+            _ => {
+                sql.push_str(" $");
+                sql.push_str(&next.to_string());
+                sql.push_str(f.op.suffix());
+                next += 1;
+            }
+        }
+    }
+    next - start
+}
+
+/// Validate a write target list (`INSERT` columns / `UPDATE ... SET`
+/// columns): 1..=[`MAX_COLUMNS`], each an allow-listed schema column, no
+/// duplicates (`INSERT (a, a)` / `SET a = $1, a = $2` are invalid SQL).
+fn check_target_columns(columns: &[&str], schema: &Schema<'_>) -> Result<(), PlanError> {
+    if columns.is_empty() || columns.len() > MAX_COLUMNS {
+        return Err(PlanError::BadColumnSet);
+    }
+    for (i, col) in columns.iter().enumerate() {
+        check_column(col, schema.columns)?;
+        if columns[..i].contains(col) {
+            return Err(PlanError::DuplicateColumn);
+        }
+    }
+    Ok(())
+}
+
+/// Validate an optional `RETURNING` list: 0..=[`MAX_COLUMNS`] allow-listed
+/// columns. Duplicates are permitted here, matching `SELECT`.
+fn check_returning(returning: &[&str], schema: &Schema<'_>) -> Result<(), PlanError> {
+    if returning.len() > MAX_COLUMNS {
+        return Err(PlanError::BadColumnSet);
+    }
+    for col in returning {
+        check_column(col, schema.columns)?;
+    }
+    Ok(())
+}
+
+/// Append `RETURNING "a", "b"` when the list is non-empty; a write without
+/// `RETURNING` yields no row body (the executor reports affected rows).
+fn append_returning(sql: &mut String, returning: &[&str]) {
+    if returning.is_empty() {
+        return;
+    }
+    sql.push_str(" RETURNING ");
+    for (i, col) in returning.iter().enumerate() {
+        if i > 0 {
+            sql.push_str(", ");
+        }
+        sql.push('"');
+        sql.push_str(col);
+        sql.push('"');
+    }
+}
+
+/// Plan `INSERT INTO <table> (<columns>) VALUES (<placeholders>) [RETURNING …]`.
+///
+/// - `columns` is the target list: 1..=[`MAX_COLUMNS`] allow-listed columns,
+///   no duplicates. The executor binds one value per column to `$1..$n` in
+///   order, so `param_count == columns.len()`;
+/// - `returning` is optional (0..=[`MAX_COLUMNS`]) allow-listed columns.
+pub fn plan_insert(
+    table: &str,
+    columns: &[&str],
+    returning: &[&str],
+    schema: &Schema<'_>,
+) -> Result<PlannedQuery, PlanError> {
+    if !is_safe_identifier(table) {
+        return Err(PlanError::BadIdentifier);
+    }
+    if !schema.tables.contains(&table) {
+        return Err(PlanError::UnknownTable);
+    }
+    check_target_columns(columns, schema)?;
+    check_returning(returning, schema)?;
+    let mut sql = String::from("INSERT INTO \"");
+    sql.push_str(table);
+    sql.push_str("\" (");
+    for (i, col) in columns.iter().enumerate() {
+        if i > 0 {
+            sql.push_str(", ");
+        }
+        sql.push('"');
+        sql.push_str(col);
+        sql.push('"');
+    }
+    sql.push_str(") VALUES (");
+    for i in 1..=columns.len() {
+        if i > 1 {
+            sql.push_str(", ");
+        }
+        sql.push('$');
+        sql.push_str(&i.to_string());
+    }
+    sql.push(')');
+    append_returning(&mut sql, returning);
+    Ok(PlannedQuery {
+        sql,
+        param_count: columns.len(),
+    })
+}
+
+/// Plan `UPDATE <table> SET <assignments> WHERE <filters> [RETURNING …]`.
+///
+/// - `set_columns`: 1..=[`MAX_COLUMNS`] allow-listed columns, no duplicates.
+///   Each assignment binds its value first, `$1..$k` in list order;
+/// - `filters`: at least one conjunct is required ([`PlanError::MissingFilter`])
+///   so a full-table update cannot be planned by accident (ER-SF-008);
+/// - filter placeholders number consecutively after the assignments, so
+///   `param_count == set_columns.len() + <filter params>`;
+/// - `returning` is optional as in [`plan_insert`].
+pub fn plan_update(
+    table: &str,
+    set_columns: &[&str],
+    filters: &[Filter<'_>],
+    returning: &[&str],
+    schema: &Schema<'_>,
+) -> Result<PlannedQuery, PlanError> {
+    if !is_safe_identifier(table) {
+        return Err(PlanError::BadIdentifier);
+    }
+    if !schema.tables.contains(&table) {
+        return Err(PlanError::UnknownTable);
+    }
+    check_target_columns(set_columns, schema)?;
+    check_filters(filters, schema, true)?;
+    check_returning(returning, schema)?;
+    let mut sql = String::from("UPDATE \"");
+    sql.push_str(table);
+    sql.push_str("\" SET ");
+    for (i, col) in set_columns.iter().enumerate() {
+        if i > 0 {
+            sql.push_str(", ");
+        }
+        sql.push('"');
+        sql.push_str(col);
+        sql.push_str("\" = $");
+        sql.push_str(&(i + 1).to_string());
+    }
+    sql.push_str(" WHERE ");
+    let filter_params = append_filter_conjuncts(&mut sql, filters, set_columns.len() + 1);
+    append_returning(&mut sql, returning);
+    Ok(PlannedQuery {
+        sql,
+        param_count: set_columns.len() + filter_params,
+    })
+}
+
+/// Plan `DELETE FROM <table> WHERE <filters> [RETURNING …]`.
+///
+/// `filters` must contain at least one conjunct ([`PlanError::MissingFilter`]),
+/// so a full-table delete cannot be planned by accident (ER-SF-008).
+/// `returning` is optional as in [`plan_insert`].
+pub fn plan_delete(
+    table: &str,
+    filters: &[Filter<'_>],
+    returning: &[&str],
+    schema: &Schema<'_>,
+) -> Result<PlannedQuery, PlanError> {
+    if !is_safe_identifier(table) {
+        return Err(PlanError::BadIdentifier);
+    }
+    if !schema.tables.contains(&table) {
+        return Err(PlanError::UnknownTable);
+    }
+    check_filters(filters, schema, true)?;
+    check_returning(returning, schema)?;
+    let mut sql = String::from("DELETE FROM \"");
+    sql.push_str(table);
+    sql.push_str("\" WHERE ");
+    let param_count = append_filter_conjuncts(&mut sql, filters, 1);
+    append_returning(&mut sql, returning);
+    Ok(PlannedQuery { sql, param_count })
 }
 
 #[cfg(test)]
@@ -1266,5 +1464,225 @@ mod tests {
         assert!(via_full.sql.contains("ORDER BY \"id\" ASC"), "{via_full:?}");
         assert!(!via_where.sql.contains("ORDER BY"), "{via_where:?}");
         assert_eq!(via_full.param_count, via_where.param_count);
+    }
+
+    #[test]
+    fn fr_api_002__insert_happy_path_exact_sql() {
+        let (tables, cols) = schema();
+        let s = Schema {
+            tables: &tables,
+            columns: &cols,
+        };
+        let q = plan_insert("users", &["name", "email"], &["id"], &s).expect("valid insert");
+        assert_eq!(
+            q.sql, "INSERT INTO \"users\" (\"name\", \"email\") VALUES ($1, $2) RETURNING \"id\"",
+            "{q:?}"
+        );
+        assert_eq!(q.param_count, 2);
+    }
+
+    #[test]
+    fn fr_api_002__insert_without_returning_omits_clause() {
+        let (tables, cols) = schema();
+        let s = Schema {
+            tables: &tables,
+            columns: &cols,
+        };
+        let q = plan_insert("users", &["name"], &[], &s).expect("valid insert");
+        assert_eq!(
+            q.sql, "INSERT INTO \"users\" (\"name\") VALUES ($1)",
+            "{q:?}"
+        );
+        assert_eq!(q.param_count, 1);
+    }
+
+    #[test]
+    fn fr_api_002__update_happy_path_exact_sql() {
+        let (tables, cols) = schema();
+        let s = Schema {
+            tables: &tables,
+            columns: &cols,
+        };
+        let filters = [Filter {
+            column: "id",
+            op: FilterOp::Eq,
+        }];
+        let q =
+            plan_update("users", &["name", "email"], &filters, &["id"], &s).expect("valid update");
+        assert_eq!(
+            q.sql,
+            "UPDATE \"users\" SET \"name\" = $1, \"email\" = $2 WHERE \"id\" = $3 RETURNING \"id\"",
+            "{q:?}"
+        );
+        assert_eq!(q.param_count, 3);
+    }
+
+    #[test]
+    fn fr_api_003__update_numbering_continues_after_set_into_in_list() {
+        let (tables, cols) = schema();
+        let s = Schema {
+            tables: &tables,
+            columns: &cols,
+        };
+        // SET consumes $1; the `IN` filter takes consecutive $2, $3.
+        let filters = [Filter {
+            column: "id",
+            op: FilterOp::In(2),
+        }];
+        let q = plan_update("users", &["name"], &filters, &["id"], &s).expect("valid update");
+        assert_eq!(
+            q.sql, "UPDATE \"users\" SET \"name\" = $1 WHERE \"id\" IN ($2, $3) RETURNING \"id\"",
+            "{q:?}"
+        );
+        assert_eq!(q.param_count, 3);
+    }
+
+    #[test]
+    fn fr_api_002__delete_happy_path_exact_sql() {
+        let (tables, cols) = schema();
+        let s = Schema {
+            tables: &tables,
+            columns: &cols,
+        };
+        let filters = [Filter {
+            column: "id",
+            op: FilterOp::Eq,
+        }];
+        let q = plan_delete("users", &filters, &["id"], &s).expect("valid delete");
+        assert_eq!(
+            q.sql, "DELETE FROM \"users\" WHERE \"id\" = $1 RETURNING \"id\"",
+            "{q:?}"
+        );
+        assert_eq!(q.param_count, 1);
+    }
+
+    #[test]
+    fn sec_code_07__update_and_delete_without_filter_refused() {
+        // Full-table UPDATE/DELETE is the classic destructive accident: the
+        // planner fails closed and offers no "all rows" switch (ER-SF-008).
+        let (tables, cols) = schema();
+        let s = Schema {
+            tables: &tables,
+            columns: &cols,
+        };
+        assert_eq!(
+            plan_update("users", &["name"], &[], &["id"], &s),
+            Err(PlanError::MissingFilter)
+        );
+        assert_eq!(
+            plan_delete("users", &[], &["id"], &s),
+            Err(PlanError::MissingFilter)
+        );
+    }
+
+    #[test]
+    fn fr_api_002__duplicate_target_columns_refused() {
+        // `INSERT ... (a, a)` and `SET a = $1, a = $2` are invalid/ambiguous
+        // SQL: reject rather than let the database guess (parse, don't guess).
+        let (tables, cols) = schema();
+        let s = Schema {
+            tables: &tables,
+            columns: &cols,
+        };
+        assert_eq!(
+            plan_insert("users", &["name", "name"], &[], &s),
+            Err(PlanError::DuplicateColumn)
+        );
+        let filters = [Filter {
+            column: "id",
+            op: FilterOp::Eq,
+        }];
+        assert_eq!(
+            plan_update("users", &["name", "name"], &filters, &[], &s),
+            Err(PlanError::DuplicateColumn)
+        );
+    }
+
+    #[test]
+    fn fr_api_002__mutation_column_bounds_fail_closed() {
+        let (tables, cols) = schema();
+        let s = Schema {
+            tables: &tables,
+            columns: &cols,
+        };
+        // INSERT/SET need at least one column and no more than MAX_COLUMNS.
+        assert_eq!(
+            plan_insert("users", &[], &[], &s),
+            Err(PlanError::BadColumnSet)
+        );
+        let many = vec!["id"; MAX_COLUMNS + 1];
+        assert_eq!(
+            plan_insert("users", &many, &[], &s),
+            Err(PlanError::BadColumnSet)
+        );
+        let filters = [Filter {
+            column: "id",
+            op: FilterOp::Eq,
+        }];
+        assert_eq!(
+            plan_update("users", &[], &filters, &[], &s),
+            Err(PlanError::BadColumnSet)
+        );
+        // RETURNING is optional but bounded when present.
+        assert_eq!(
+            plan_delete("users", &filters, &many, &s),
+            Err(PlanError::BadColumnSet)
+        );
+    }
+
+    #[test]
+    fn fr_api_003__mutation_identifiers_allow_listed_and_charset_gated() {
+        let (tables, cols) = schema();
+        let s = Schema {
+            tables: &tables,
+            columns: &cols,
+        };
+        // Unknown table, unknown column (target and RETURNING), charset.
+        assert_eq!(
+            plan_insert("tenants", &["id"], &[], &s),
+            Err(PlanError::UnknownTable)
+        );
+        assert_eq!(
+            plan_insert("users", &["password_hash"], &[], &s),
+            Err(PlanError::UnknownColumn)
+        );
+        assert_eq!(
+            plan_insert("users", &["id"], &["password_hash"], &s),
+            Err(PlanError::UnknownColumn)
+        );
+        assert_eq!(
+            plan_insert("users; DROP TABLE users--", &["id"], &[], &s),
+            Err(PlanError::BadIdentifier)
+        );
+        assert_eq!(
+            plan_insert("users", &["id; DROP TABLE users--"], &[], &s),
+            Err(PlanError::BadIdentifier)
+        );
+        assert_eq!(
+            plan_insert("users", &["id"], &["id; DROP TABLE users--"], &s),
+            Err(PlanError::BadIdentifier)
+        );
+        let filters = [Filter {
+            column: "id",
+            op: FilterOp::Eq,
+        }];
+        assert_eq!(
+            plan_delete("users", &filters, &["password_hash"], &s),
+            Err(PlanError::UnknownColumn)
+        );
+    }
+
+    #[test]
+    fn sec_code_08__mutation_errors_carry_no_caller_values() {
+        let (tables, cols) = schema();
+        let s = Schema {
+            tables: &tables,
+            columns: &cols,
+        };
+        let hostile = "users; DROP TABLE users--";
+        let err = plan_insert(hostile, &["id"], &[], &s).unwrap_err();
+        let rendered = format!("{err:?}");
+        assert!(!rendered.contains("DROP"), "{rendered}");
+        assert!(!rendered.contains(hostile), "{rendered}");
     }
 }

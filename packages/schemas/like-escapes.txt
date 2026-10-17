@@ -1,0 +1,37 @@
+# Shared LIKE-escape contract fixture (FR-API-003).
+#
+# `escape_like_literal` (Rust planner helper) and `escapeLikeLiteral` (SDK)
+# MUST escape exactly the same characters so a client-prepared pattern and the
+# server-side planner agree that the escaped text matches literally. Both
+# prefix `%`, `_` and the escape character `\` with `\`; every other char is
+# copied unchanged. Consumed by BOTH implementations:
+#   - Rust: crates/data-api/src/lib.rs                (include_str!)
+#   - TS:   packages/sdk-js/test/like-escape-contract.test.ts
+#
+# Format: tab-separated fields, one case per line. Lines starting with '#' and
+# blank lines are ignored by both loaders.
+# Tokens: <EMPTY> = the empty string. Field 1 is always `like`.
+#
+# like <input> <expected>
+like	<EMPTY>	<EMPTY>
+like	hello world	hello world
+like	MiXeD 123 !@#^&*().	MiXeD 123 !@#^&*().
+like	nospecialchars	nospecialchars
+like	%	\%
+like	_	\_
+like	\	\\
+like	%_	\%\_
+like	_%	\_\%
+like	%%	\%\%
+like	__	\_\_
+like	100%_off	100\%\_off
+like	50%	50\%
+like	%\_	\%\\\_
+like	café_50%	café\_50\%
+like	end\	end\\
+like	\start	\\start
+like	a\b%c_d	a\\b\%c\_d
+like	a_b_c	a\_b\_c
+like	%_%	\%\_\%
+like	tab_not_included	tab\_not\_included
+like	café	café

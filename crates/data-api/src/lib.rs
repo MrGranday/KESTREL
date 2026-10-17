@@ -1111,6 +1111,35 @@ mod tests {
         assert!(checked >= 20, "fixture missing identifier cases");
     }
 
+    // Cross-language contract: the SAME fixture drives the SDK twin
+    // (`packages/sdk-js/test/like-escape-contract.test.ts`), so the two
+    // LIKE-escape rules cannot drift.
+    const LIKE_ESCAPE_CONTRACT: &str = include_str!("../../../packages/schemas/like-escapes.txt");
+
+    #[test]
+    fn fr_api_003__shared_contract_fixture_like_escape() {
+        fn expand(token: &str) -> String {
+            match token {
+                "<EMPTY>" => String::new(),
+                other => other.to_string(),
+            }
+        }
+        let mut checked = 0;
+        for line in LIKE_ESCAPE_CONTRACT.lines().map(str::trim) {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let fields: Vec<&str> = line.split('\t').collect();
+            assert_eq!(fields.len(), 3, "{line:?}");
+            assert_eq!(fields[0], "like", "{line:?}");
+            let input = expand(fields[1]);
+            let expected = expand(fields[2]);
+            assert_eq!(escape_like_literal(&input), expected, "input={input:?}");
+            checked += 1;
+        }
+        assert!(checked >= 20, "fixture missing LIKE-escape cases");
+    }
+
     #[test]
     fn fr_api_003__where_happy_path_numbered_placeholders() {
         let (tables, cols) = schema();

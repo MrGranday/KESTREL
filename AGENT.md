@@ -188,6 +188,7 @@ Next recommended task: ID
 
 - Prefer small commits using Conventional Commits (`feat:`, `fix:`, `sec:`, `perf:`, `refactor:`, `test:`, `docs:`, `chore:`). Reference the task ID.
 - Trunk-based development: short-lived branches `task/<ID>-<slug>`; feature flags for incomplete user-visible work; never commit directly to `main`.
+- **Never stack branches.** Cut each work branch from the latest `origin/main` (`git fetch` + `git merge --ff-only origin/main` before starting) and open exactly ONE PR per branch. Do not base a branch on another open branch: when the stacked PR and a main-targeted mirror both merge, the shared edits land twice and duplicate `ARCHITECTURE.md`/`PHASE-1.md` rows. Re-sync and scan `main` for duplicate rows after every merge.
 - Code comments explain *why*, not *what*. Public interfaces have doc comments with security notes (input trust level, error cases).
 - Naming: be explicit. No abbreviations other than those in the glossary of `ARCHITECTURE.md`.
 - Prefer deleting code to adding code. No dead code, no commented-out code, no unused dependencies.

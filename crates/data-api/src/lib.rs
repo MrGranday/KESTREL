@@ -1077,6 +1077,40 @@ mod tests {
         assert!(!is_safe_identifier("UPPER"));
     }
 
+    // Cross-language contract: the SAME fixture drives the SDK client-side
+    // twin (`packages/sdk-js/test/identifier-contract.test.ts`), so the two
+    // identifier charset rules cannot drift.
+    const IDENTIFIER_CONTRACT: &str = include_str!("../../../packages/schemas/identifiers.txt");
+
+    #[test]
+    fn sec_code_01__shared_contract_fixture_identifier_charset() {
+        fn expand(token: &str) -> String {
+            match token {
+                "<EMPTY>" => String::new(),
+                "<MAX>" => "a".repeat(63),
+                "<OVERLONG>" => "a".repeat(64),
+                other => other.to_string(),
+            }
+        }
+        let mut checked = 0;
+        for line in IDENTIFIER_CONTRACT.lines().map(str::trim) {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let fields: Vec<&str> = line.split('\t').collect();
+            assert_eq!(fields.len(), 3, "{line:?}");
+            assert_eq!(fields[0], "ident", "{line:?}");
+            let input = expand(fields[1]);
+            assert_eq!(
+                is_safe_identifier(&input),
+                fields[2] == "ok",
+                "input={input:?}"
+            );
+            checked += 1;
+        }
+        assert!(checked >= 20, "fixture missing identifier cases");
+    }
+
     #[test]
     fn fr_api_003__where_happy_path_numbered_placeholders() {
         let (tables, cols) = schema();

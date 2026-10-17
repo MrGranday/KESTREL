@@ -72,3 +72,76 @@ export function clampPageSize(value: unknown, max: number = MAX_PAGE_SIZE): numb
   }
   return value as number;
 }
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// A plain boolean predicate (NOT a type guard): validating `rows` through this
+// keeps the generic `T` intact instead of narrowing it to `any[]`.
+function isArrayValue(value: unknown): boolean {
+  return Array.isArray(value);
+}
+
+/** A page request derived from untrusted query params. */
+export interface PageRequest {
+  readonly limit: number;
+  /** Decoded seek values, or `null` for the first page. */
+  readonly after: readonly unknown[] | null;
+}
+
+/**
+ * Parse untrusted `limit`/`cursor` query params into a bounded {@link PageRequest}.
+ * A missing `limit` uses `defaultSize`; a present one is clamped/fail-closed via
+ * {@link clampPageSize}. A missing `cursor` means the first page; a present one
+ * is decoded via {@link decodeCursor}, so a malformed cursor fails closed.
+ */
+export function parsePageParams(
+  query: unknown,
+  max: number = MAX_PAGE_SIZE,
+  defaultSize: number = DEFAULT_PAGE_SIZE,
+): PageRequest {
+  if (!Number.isInteger(defaultSize) || defaultSize <= 0 || defaultSize > MAX_PAGE_SIZE) {
+    throw fail();
+  }
+  if (query !== undefined && !isRecord(query)) {
+    throw fail();
+  }
+  const params: Record<string, unknown> = query ?? {};
+  const limit =
+    params.limit === undefined ? clampPageSize(defaultSize, max) : clampPageSize(params.limit, max);
+  const after = params.cursor === undefined ? null : decodeCursor(params.cursor);
+  return { limit, after };
+}
+
+/** A bounded page of rows plus the opaque cursor for the next page, if any. */
+export interface BuiltPage<T> {
+  readonly items: T[];
+  readonly nextCursor: string | null;
+}
+
+/**
+ * Build a page from rows fetched with a `limit + 1` over-fetch: return at most
+ * `limit` items and, when the extra row is present, an opaque cursor encoding
+ * the seek key of the last RETURNED item (via `keyOf`). `keyOf` must produce a
+ * bounded, JSON-serializable value; an `undefined` key fails closed.
+ */
+export function buildPage<T>(
+  rows: readonly T[],
+  limit: unknown,
+  keyOf: (row: T) => unknown,
+): BuiltPage<T> {
+  const size = clampPageSize(limit);
+  if (!isArrayValue(rows) || typeof keyOf !== "function") {
+    throw fail();
+  }
+  if (rows.length <= size) {
+    return { items: [...rows], nextCursor: null };
+  }
+  const items = rows.slice(0, size);
+  const key = keyOf(items[items.length - 1] as T);
+  if (key === undefined) {
+    throw fail();
+  }
+  return { items, nextCursor: encodeCursor([key]) };
+}

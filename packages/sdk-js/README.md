@@ -1,6 +1,6 @@
 # `@kestrel/sdk-js`
 
-TypeScript SDK for Kestrel project APIs. **Partial scaffold (P1-E05-T04):** typed errors + core client + typed select + mutation builders. `execute()` arrives with the Data API HTTP contract (P1-E03-T02 has planner only).
+TypeScript SDK for Kestrel project APIs. **Partial scaffold (P1-E05-T04):** typed errors + core client + typed select + mutation/upsert builders. `execute()` arrives with the Data API HTTP contract (P1-E03-T02 has planner only).
 
 ## Run / test
 
@@ -58,9 +58,18 @@ const update = client
   .build();
 
 const remove = client.delete<Doc>(schema).where("id", "eq", "d1").build();
+
+const upsert = client
+  .upsert<Doc>(
+    schema,
+    { id: "d1", title: "t" },
+    { on: ["id"], action: "update", set: ["title"] }, // or action: "nothing"
+  )
+  .returning("id")
+  .build();
 ```
 
-Bounds mirror the server planner (`crates/data-api`): lowercase identifiers, 64 columns, 16 filters, 4 sort keys, limit 1..1000, `in` lists of 1..100 values, `IS NULL` tests that bind nothing, keyset anchored to the first sort key; writes take 1..64 target columns with an optional `RETURNING` list and a mandatory `WHERE` for `UPDATE`/`DELETE`. Values stay opaque (never rendered into strings client-side). Column names are canonical lowercase — matching Postgres and the server gate.
+Bounds mirror the server planner (`crates/data-api`): lowercase identifiers, 64 columns, 16 filters, 4 sort keys, limit 1..1000, `in` lists of 1..100 values, `IS NULL` tests that bind nothing, keyset anchored to the first sort key; writes take 1..64 target columns with an optional `RETURNING` list and a mandatory `WHERE` for `UPDATE`/`DELETE`; upsert also takes a required `ON CONFLICT` target (1..64 columns) with `DO NOTHING` or `DO UPDATE` (a `set` list). Values stay opaque (never rendered into strings client-side). Column names are canonical lowercase — matching Postgres and the server gate.
 
 Every response carries a request ID (`x-request-id`); every error is a `KestrelSdkError` with `{ code, message, requestId, retryable }` per SRS §11.4.
 

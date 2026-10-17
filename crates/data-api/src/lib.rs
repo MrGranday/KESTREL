@@ -2,7 +2,8 @@
 //! Data API planner stub — P1-E03-T02 (FR-API-002/003, FR-DB-002/003 partial).
 //!
 //! Pure one-statement SQL planner: `SELECT` (with filters, sorting, keyset
-//! seek) plus `INSERT` / `UPDATE` / `DELETE`. Security contract
+//! seek) plus `INSERT` / `UPDATE` / `DELETE` and `INSERT ... ON CONFLICT`
+//! upsert (FR-API-012). Security contract
 //! (SEC-CODE-01/02, SEC-TEN-05 groundwork):
 //! - identifiers (table, columns) come from the caller's schema snapshot and
 //!   must additionally pass the charset gate — never from raw user text;
@@ -13,13 +14,15 @@
 //! - everything is bounded (identifier length, column count, filter count,
 //!   sort-key count, row limit);
 //! - `UPDATE`/`DELETE` require a `WHERE` conjunct: full-table mutation is
-//!   refused (fail closed, ER-SF-008).
+//!   refused (fail closed, ER-SF-008);
+//! - upsert always requires an explicit `ON CONFLICT` target (a bare
+//!   `DO NOTHING` would swallow every unique violation).
 //!
 //! Deferred (same task, later slices): literal-match escaping helpers +
-//! fuzz corpus, multi-column keysets (row-value syntax), `INSERT ... ON
-//! CONFLICT` upsert, execution via pooler with `SET LOCAL ROLE` + statement
-//! timeout, HTTP wiring, RLS allow/deny tests against real Postgres. No DB,
-//! no network, no auth decisions here — and no new dependencies (std-only,
+//! fuzz corpus, multi-column keysets (row-value syntax), bulk/batch forms,
+//! execution via pooler with `SET LOCAL ROLE` + statement timeout, HTTP
+//! wiring, RLS allow/deny tests against real Postgres. No DB, no network, no
+//! auth decisions here — and no new dependencies (std-only,
 //! SEC-SC-01).
 
 /// Postgres `NAMEDATALEN - 1`: identifiers longer than this cannot exist.
@@ -515,14 +518,11 @@ fn check_returning(returning: &[&str], schema: &Schema<'_>) -> Result<(), PlanEr
     Ok(())
 }
 
-/// Append `RETURNING "a", "b"` when the list is non-empty; a write without
-/// `RETURNING` yields no row body (the executor reports affected rows).
-fn append_returning(sql: &mut String, returning: &[&str]) {
-    if returning.is_empty() {
-        return;
-    }
-    sql.push_str(" RETURNING ");
-    for (i, col) in returning.iter().enumerate() {
+/// Append a comma-separated list of double-quoted identifiers (`"a", "b"`).
+/// Only allow-listed, charset-gated columns reach here; the charset gate
+/// excludes `"`, so quoting cannot break out (defence in depth).
+fn append_quoted_columns(sql: &mut String, columns: &[&str]) {
+    for (i, col) in columns.iter().enumerate() {
         if i > 0 {
             sql.push_str(", ");
         }
@@ -530,6 +530,34 @@ fn append_returning(sql: &mut String, returning: &[&str]) {
         sql.push_str(col);
         sql.push('"');
     }
+}
+
+/// Append `RETURNING "a", "b"` when the list is non-empty; a write without
+/// `RETURNING` yields no row body (the executor reports affected rows).
+fn append_returning(sql: &mut String, returning: &[&str]) {
+    if returning.is_empty() {
+        return;
+    }
+    sql.push_str(" RETURNING ");
+    append_quoted_columns(sql, returning);
+}
+
+/// Render the shared `INSERT INTO "t" ("a", "b") VALUES ($1, $2)` head used by
+/// [`plan_insert`] and [`plan_upsert`]. One `$n` per column, in list order.
+fn append_insert_head(sql: &mut String, table: &str, columns: &[&str]) {
+    sql.push_str("INSERT INTO \"");
+    sql.push_str(table);
+    sql.push_str("\" (");
+    append_quoted_columns(sql, columns);
+    sql.push_str(") VALUES (");
+    for i in 1..=columns.len() {
+        if i > 1 {
+            sql.push_str(", ");
+        }
+        sql.push('$');
+        sql.push_str(&i.to_string());
+    }
+    sql.push(')');
 }
 
 /// Plan `INSERT INTO <table> (<columns>) VALUES (<placeholders>) [RETURNING …]`.
@@ -552,26 +580,8 @@ pub fn plan_insert(
     }
     check_target_columns(columns, schema)?;
     check_returning(returning, schema)?;
-    let mut sql = String::from("INSERT INTO \"");
-    sql.push_str(table);
-    sql.push_str("\" (");
-    for (i, col) in columns.iter().enumerate() {
-        if i > 0 {
-            sql.push_str(", ");
-        }
-        sql.push('"');
-        sql.push_str(col);
-        sql.push('"');
-    }
-    sql.push_str(") VALUES (");
-    for i in 1..=columns.len() {
-        if i > 1 {
-            sql.push_str(", ");
-        }
-        sql.push('$');
-        sql.push_str(&i.to_string());
-    }
-    sql.push(')');
+    let mut sql = String::new();
+    append_insert_head(&mut sql, table, columns);
     append_returning(&mut sql, returning);
     Ok(PlannedQuery {
         sql,
@@ -650,6 +660,84 @@ pub fn plan_delete(
     let param_count = append_filter_conjuncts(&mut sql, filters, 1);
     append_returning(&mut sql, returning);
     Ok(PlannedQuery { sql, param_count })
+}
+
+/// What an `INSERT` does when it collides with an existing row on the conflict
+/// target. Rendered into SQL from the enum only — never from caller text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConflictAction<'a> {
+    /// `ON CONFLICT (<target>) DO NOTHING` — keep the existing row untouched.
+    DoNothing,
+    /// `ON CONFLICT (<target>) DO UPDATE SET <col> = EXCLUDED.<col>, …` —
+    /// overwrite the named columns with the values proposed by the insert.
+    /// `EXCLUDED` refers to the would-be inserted row, so it binds no extra
+    /// parameters (the values already bind to the insert placeholders).
+    DoUpdate {
+        /// `SET` columns: 1..=[`MAX_COLUMNS`] allow-listed, no duplicates.
+        set_columns: &'a [&'a str],
+    },
+}
+
+/// Plan `INSERT INTO <table> (<columns>) VALUES (<placeholders>)
+/// ON CONFLICT (<conflict_columns>) DO NOTHING | DO UPDATE SET … [RETURNING …]`.
+///
+/// - `columns` is the insert target: 1..=[`MAX_COLUMNS`] allow-listed, no
+///   duplicates. The executor binds one value per column to `$1..$n`, so
+///   `param_count == columns.len()` (the conflict clause and `EXCLUDED` add
+///   none);
+/// - `conflict_columns` is the `ON CONFLICT` target: 1..=[`MAX_COLUMNS`]
+///   allow-listed, no duplicates. A target is always required — the planner
+///   never emits a bare `ON CONFLICT DO NOTHING` (which would swallow every
+///   unique violation instead of the intended one);
+/// - `action` picks `DO NOTHING` or `DO UPDATE SET …` (whose columns are
+///   validated exactly like an `UPDATE` target list);
+/// - `returning` is optional as in [`plan_insert`].
+pub fn plan_upsert(
+    table: &str,
+    columns: &[&str],
+    conflict_columns: &[&str],
+    action: ConflictAction<'_>,
+    returning: &[&str],
+    schema: &Schema<'_>,
+) -> Result<PlannedQuery, PlanError> {
+    if !is_safe_identifier(table) {
+        return Err(PlanError::BadIdentifier);
+    }
+    if !schema.tables.contains(&table) {
+        return Err(PlanError::UnknownTable);
+    }
+    check_target_columns(columns, schema)?;
+    check_target_columns(conflict_columns, schema)?;
+    if let ConflictAction::DoUpdate { set_columns } = action {
+        check_target_columns(set_columns, schema)?;
+    }
+    check_returning(returning, schema)?;
+    let mut sql = String::new();
+    append_insert_head(&mut sql, table, columns);
+    sql.push_str(" ON CONFLICT (");
+    append_quoted_columns(&mut sql, conflict_columns);
+    sql.push(')');
+    match action {
+        ConflictAction::DoNothing => sql.push_str(" DO NOTHING"),
+        ConflictAction::DoUpdate { set_columns } => {
+            sql.push_str(" DO UPDATE SET ");
+            for (i, col) in set_columns.iter().enumerate() {
+                if i > 0 {
+                    sql.push_str(", ");
+                }
+                sql.push('"');
+                sql.push_str(col);
+                sql.push_str("\" = EXCLUDED.\"");
+                sql.push_str(col);
+                sql.push('"');
+            }
+        }
+    }
+    append_returning(&mut sql, returning);
+    Ok(PlannedQuery {
+        sql,
+        param_count: columns.len(),
+    })
 }
 
 #[cfg(test)]
@@ -1681,6 +1769,347 @@ mod tests {
         };
         let hostile = "users; DROP TABLE users--";
         let err = plan_insert(hostile, &["id"], &[], &s).unwrap_err();
+        let rendered = format!("{err:?}");
+        assert!(!rendered.contains("DROP"), "{rendered}");
+        assert!(!rendered.contains(hostile), "{rendered}");
+    }
+
+    #[test]
+    fn fr_api_012__upsert_do_nothing_exact_sql() {
+        let (tables, cols) = schema();
+        let s = Schema {
+            tables: &tables,
+            columns: &cols,
+        };
+        let q = plan_upsert(
+            "users",
+            &["id", "name"],
+            &["id"],
+            ConflictAction::DoNothing,
+            &["id"],
+            &s,
+        )
+        .expect("valid upsert");
+        assert_eq!(
+            q.sql,
+            "INSERT INTO \"users\" (\"id\", \"name\") VALUES ($1, $2) ON CONFLICT (\"id\") DO NOTHING RETURNING \"id\"",
+            "{q:?}"
+        );
+        assert_eq!(q.param_count, 2);
+    }
+
+    #[test]
+    fn fr_api_012__upsert_do_update_exact_sql() {
+        let (tables, cols) = schema();
+        let s = Schema {
+            tables: &tables,
+            columns: &cols,
+        };
+        let q = plan_upsert(
+            "users",
+            &["id", "name", "email"],
+            &["email"],
+            ConflictAction::DoUpdate {
+                set_columns: &["name", "email"],
+            },
+            &["id"],
+            &s,
+        )
+        .expect("valid upsert");
+        assert_eq!(
+            q.sql,
+            "INSERT INTO \"users\" (\"id\", \"name\", \"email\") VALUES ($1, $2, $3) ON CONFLICT (\"email\") DO UPDATE SET \"name\" = EXCLUDED.\"name\", \"email\" = EXCLUDED.\"email\" RETURNING \"id\"",
+            "{q:?}"
+        );
+        assert_eq!(q.param_count, 3);
+    }
+
+    #[test]
+    fn fr_api_012__upsert_multi_column_conflict_target_renders() {
+        let (tables, cols) = schema();
+        let s = Schema {
+            tables: &tables,
+            columns: &cols,
+        };
+        let q = plan_upsert(
+            "users",
+            &["id", "name", "email"],
+            &["id", "email"],
+            ConflictAction::DoNothing,
+            &[],
+            &s,
+        )
+        .expect("valid upsert");
+        assert_eq!(
+            q.sql,
+            "INSERT INTO \"users\" (\"id\", \"name\", \"email\") VALUES ($1, $2, $3) ON CONFLICT (\"id\", \"email\") DO NOTHING",
+            "{q:?}"
+        );
+        assert_eq!(q.param_count, 3);
+    }
+
+    #[test]
+    fn fr_api_012__upsert_without_returning_omits_clause() {
+        let (tables, cols) = schema();
+        let s = Schema {
+            tables: &tables,
+            columns: &cols,
+        };
+        let q = plan_upsert(
+            "users",
+            &["id"],
+            &["id"],
+            ConflictAction::DoNothing,
+            &[],
+            &s,
+        )
+        .expect("valid upsert");
+        assert!(!q.sql.contains("RETURNING"), "{q:?}");
+    }
+
+    #[test]
+    fn fr_api_012__upsert_unknown_table_and_columns_rejected() {
+        let (tables, cols) = schema();
+        let s = Schema {
+            tables: &tables,
+            columns: &cols,
+        };
+        assert_eq!(
+            plan_upsert(
+                "tenants",
+                &["id"],
+                &["id"],
+                ConflictAction::DoNothing,
+                &[],
+                &s
+            ),
+            Err(PlanError::UnknownTable)
+        );
+        assert_eq!(
+            plan_upsert(
+                "users",
+                &["password_hash"],
+                &["id"],
+                ConflictAction::DoNothing,
+                &[],
+                &s
+            ),
+            Err(PlanError::UnknownColumn)
+        );
+        assert_eq!(
+            plan_upsert(
+                "users",
+                &["id"],
+                &["password_hash"],
+                ConflictAction::DoNothing,
+                &[],
+                &s
+            ),
+            Err(PlanError::UnknownColumn)
+        );
+        assert_eq!(
+            plan_upsert(
+                "users",
+                &["id"],
+                &["id"],
+                ConflictAction::DoUpdate {
+                    set_columns: &["password_hash"],
+                },
+                &[],
+                &s
+            ),
+            Err(PlanError::UnknownColumn)
+        );
+    }
+
+    #[test]
+    fn fr_api_012__upsert_requires_conflict_target_and_nonempty_lists() {
+        let (tables, cols) = schema();
+        let s = Schema {
+            tables: &tables,
+            columns: &cols,
+        };
+        // No insert columns.
+        assert_eq!(
+            plan_upsert("users", &[], &["id"], ConflictAction::DoNothing, &[], &s),
+            Err(PlanError::BadColumnSet)
+        );
+        // No conflict target: a bare `ON CONFLICT` is refused.
+        assert_eq!(
+            plan_upsert("users", &["id"], &[], ConflictAction::DoNothing, &[], &s),
+            Err(PlanError::BadColumnSet)
+        );
+        // `DO UPDATE` needs at least one SET column.
+        assert_eq!(
+            plan_upsert(
+                "users",
+                &["id"],
+                &["id"],
+                ConflictAction::DoUpdate { set_columns: &[] },
+                &[],
+                &s
+            ),
+            Err(PlanError::BadColumnSet)
+        );
+    }
+
+    #[test]
+    fn fr_api_012__upsert_duplicate_columns_rejected() {
+        let (tables, cols) = schema();
+        let s = Schema {
+            tables: &tables,
+            columns: &cols,
+        };
+        assert_eq!(
+            plan_upsert(
+                "users",
+                &["name", "name"],
+                &["id"],
+                ConflictAction::DoNothing,
+                &[],
+                &s
+            ),
+            Err(PlanError::DuplicateColumn)
+        );
+        assert_eq!(
+            plan_upsert(
+                "users",
+                &["id"],
+                &["id", "id"],
+                ConflictAction::DoNothing,
+                &[],
+                &s
+            ),
+            Err(PlanError::DuplicateColumn)
+        );
+        assert_eq!(
+            plan_upsert(
+                "users",
+                &["id", "name"],
+                &["id"],
+                ConflictAction::DoUpdate {
+                    set_columns: &["name", "name"],
+                },
+                &[],
+                &s
+            ),
+            Err(PlanError::DuplicateColumn)
+        );
+    }
+
+    #[test]
+    fn sec_code_07__upsert_lists_bounded_fail_closed() {
+        let (tables, cols) = schema();
+        let s = Schema {
+            tables: &tables,
+            columns: &cols,
+        };
+        let many = vec!["id"; MAX_COLUMNS + 1];
+        assert_eq!(
+            plan_upsert("users", &many, &["id"], ConflictAction::DoNothing, &[], &s),
+            Err(PlanError::BadColumnSet)
+        );
+        assert_eq!(
+            plan_upsert("users", &["id"], &many, ConflictAction::DoNothing, &[], &s),
+            Err(PlanError::BadColumnSet)
+        );
+        assert_eq!(
+            plan_upsert(
+                "users",
+                &["id"],
+                &["id"],
+                ConflictAction::DoUpdate { set_columns: &many },
+                &[],
+                &s
+            ),
+            Err(PlanError::BadColumnSet)
+        );
+        // RETURNING is optional but bounded when present.
+        assert_eq!(
+            plan_upsert(
+                "users",
+                &["id"],
+                &["id"],
+                ConflictAction::DoNothing,
+                &many,
+                &s
+            ),
+            Err(PlanError::BadColumnSet)
+        );
+    }
+
+    #[test]
+    fn fr_api_003__upsert_identifiers_charset_gated() {
+        let (tables, cols) = schema();
+        let s = Schema {
+            tables: &tables,
+            columns: &cols,
+        };
+        assert_eq!(
+            plan_upsert(
+                "users; DROP TABLE users--",
+                &["id"],
+                &["id"],
+                ConflictAction::DoNothing,
+                &[],
+                &s
+            ),
+            Err(PlanError::BadIdentifier)
+        );
+        assert_eq!(
+            plan_upsert(
+                "users",
+                &["id; DROP TABLE users--"],
+                &["id"],
+                ConflictAction::DoNothing,
+                &[],
+                &s
+            ),
+            Err(PlanError::BadIdentifier)
+        );
+        assert_eq!(
+            plan_upsert(
+                "users",
+                &["id"],
+                &["id; DROP TABLE users--"],
+                ConflictAction::DoNothing,
+                &[],
+                &s
+            ),
+            Err(PlanError::BadIdentifier)
+        );
+        assert_eq!(
+            plan_upsert(
+                "users",
+                &["id"],
+                &["id"],
+                ConflictAction::DoUpdate {
+                    set_columns: &["id; DROP TABLE users--"],
+                },
+                &[],
+                &s
+            ),
+            Err(PlanError::BadIdentifier)
+        );
+    }
+
+    #[test]
+    fn sec_code_08__upsert_errors_carry_no_caller_values() {
+        let (tables, cols) = schema();
+        let s = Schema {
+            tables: &tables,
+            columns: &cols,
+        };
+        let hostile = "users; DROP TABLE users--";
+        let err = plan_upsert(
+            hostile,
+            &["id"],
+            &["id"],
+            ConflictAction::DoNothing,
+            &[],
+            &s,
+        )
+        .unwrap_err();
         let rendered = format!("{err:?}");
         assert!(!rendered.contains("DROP"), "{rendered}");
         assert!(!rendered.contains(hostile), "{rendered}");

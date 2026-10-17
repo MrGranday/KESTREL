@@ -19,8 +19,8 @@
  */
 
 import { KestrelSdkError, parseErrorBody } from "./errors.ts";
-import { MutationBuilder, SelectBuilder } from "./resources.ts";
-import type { TableSchema } from "./resources.ts";
+import { MutationBuilder, SelectBuilder, UpsertBuilder } from "./resources.ts";
+import type { TableSchema, UpsertOptions } from "./resources.ts";
 
 /** Header names mandated by SRS §19.2 / §11.4. */
 export const API_KEY_HEADER = "apikey";
@@ -266,6 +266,20 @@ export class KestrelClient {
    */
   delete<Row extends object>(schema: TableSchema<Row>): MutationBuilder<Row> {
     return new MutationBuilder("delete", schema);
+  }
+
+  /**
+   * Start a typed UPSERT (`INSERT ... ON CONFLICT`). `record` keys are the
+   * insert columns; `options.on` is the conflict target and `options.action`
+   * picks `DO NOTHING` or `DO UPDATE` (which needs `options.set`). Add
+   * optional `.returning(...)` then call `.build()`.
+   */
+  upsert<Row extends object>(
+    schema: TableSchema<Row>,
+    record: Partial<Row>,
+    options: UpsertOptions<Row>,
+  ): UpsertBuilder<Row> {
+    return new UpsertBuilder(schema, record, options);
   }
 
   /** Perform a request. Never places the API key in the URL, errors, or logs. */

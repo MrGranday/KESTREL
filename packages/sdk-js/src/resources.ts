@@ -123,6 +123,30 @@ export interface DeleteDescriptor {
 
 export type MutationDescriptor = InsertDescriptor | UpdateDescriptor | DeleteDescriptor;
 
+/** Validated UPSERT descriptor (mirrors `plan_upsert`). No SQL, no `execute()`. */
+export interface UpsertDescriptor {
+  readonly table: string;
+  readonly operation: "upsert";
+  readonly columns: string[];
+  /** Opaque values aligned positionally to {@link UpsertDescriptor.columns}. */
+  readonly values: unknown[];
+  /** `ON CONFLICT` target: 1..=64 schema members, no duplicates. */
+  readonly conflictColumns: string[];
+  readonly conflictAction: "nothing" | "update";
+  /** `SET` columns for `DO UPDATE`; absent for `DO NOTHING`. */
+  readonly updateColumns?: string[];
+  readonly returning: string[];
+}
+
+/** Conflict config for {@link KestrelClient.upsert}. */
+export interface UpsertOptions<Row extends object> {
+  /** `ON CONFLICT` target columns (1..=64 schema members, no duplicates). */
+  readonly on: readonly (keyof Row & string)[];
+  readonly action: "nothing" | "update";
+  /** Required when `action` is `"update"` (the `SET` columns). */
+  readonly set?: readonly (keyof Row & string)[] | undefined;
+}
+
 function invalidResource(message: string): KestrelSdkError {
   return new KestrelSdkError({
     code: "client.invalid_config",
@@ -183,6 +207,58 @@ function checkMember(allowed: readonly string[], column: string): void {
   if (!allowed.includes(column)) {
     throw invalidResource(`column ${column} is not in the table schema.`);
   }
+}
+
+/**
+ * Validate a bounded, schema-member, duplicate-free column list (an `INSERT`
+ * target, an `ON CONFLICT` target, or a `SET` list). Mirrors the server's
+ * `check_target_columns`.
+ */
+function checkColumnList(
+  allowed: readonly string[],
+  columns: readonly string[],
+  what: string,
+  requireOne: boolean,
+): void {
+  if (requireOne && columns.length === 0) {
+    throw invalidResource(`${what} needs at least one column.`);
+  }
+  if (columns.length > MAX_COLUMNS) {
+    throw invalidResource(`${what} has at most 64 columns.`);
+  }
+  const seen = new Set<string>();
+  for (const column of columns) {
+    checkMember(allowed, column);
+    if (seen.has(column)) {
+      throw invalidResource(`${what} must not repeat a column.`);
+    }
+    seen.add(column);
+  }
+}
+
+/**
+ * Validate an unknown runtime value as a bounded column list and return it as
+ * plain strings. Guards plain-JS callers: non-arrays and non-string entries
+ * fail closed instead of reaching the query builder (no silent coercion).
+ */
+function readColumnList(
+  allowed: readonly string[],
+  value: unknown,
+  what: string,
+  requireOne: boolean,
+): string[] {
+  if (!Array.isArray(value)) {
+    throw invalidResource(`${what} must be an array of columns.`);
+  }
+  const columns: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string") {
+      throw invalidResource(`${what} must contain only strings.`);
+    }
+    columns.push(entry);
+  }
+  checkColumnList(allowed, columns, what, requireOne);
+  return columns;
 }
 
 /** Add a filter conjunct; validation is shared by the select and mutation builders. */
@@ -480,6 +556,100 @@ export class MutationBuilder<Row extends object> {
       operation: "delete",
       filters: this.filters.map((filter) => ({ ...filter })),
       returning,
+    };
+  }
+}
+
+/**
+ * Fluent UPSERT builder — client-side twin of the server's `plan_upsert`.
+ * Produces a validated {@link UpsertDescriptor} with opaque values; NO SQL is
+ * built client-side (the executor binds values positionally).
+ *
+ * - `record` keys are the insert columns (1..=64 schema members, charset
+ *   gated; JS objects cannot repeat a key);
+ * - `options.on` is the `ON CONFLICT` target (1..=64 members, no duplicates);
+ *   a target is always required;
+ * - `action: "update"` requires `options.set` (the `SET` columns); `"nothing"`
+ *   ignores any `set`;
+ * - `returning` is optional (0..=64 schema members).
+ */
+export class UpsertBuilder<Row extends object> {
+  private readonly tableName: string;
+  private readonly allowed: string[];
+  private readonly targetColumns: string[];
+  private readonly targetValues: unknown[];
+  private readonly conflictColumns: string[];
+  private readonly conflictAction: "nothing" | "update";
+  private readonly updateColumns: string[];
+  private readonly returningColumns: string[] = [];
+
+  constructor(schema: TableSchema<Row>, record: Partial<Row>, options: UpsertOptions<Row>) {
+    const { table, allowed } = normalizeSchema(schema);
+    this.tableName = table;
+    this.allowed = allowed;
+    if (typeof record !== "object" || record === null || Array.isArray(record)) {
+      throw invalidResource("upsert needs a plain object of column values.");
+    }
+    const entries = Object.entries(record);
+    if (entries.length === 0 || entries.length > MAX_COLUMNS) {
+      throw invalidResource("upsert needs 1..64 columns.");
+    }
+    const targetColumns: string[] = [];
+    const targetValues: unknown[] = [];
+    for (const [column, value] of entries) {
+      checkMember(allowed, column);
+      targetColumns.push(column);
+      targetValues.push(value);
+    }
+    if (typeof options !== "object" || options === null) {
+      throw invalidResource("upsert options must be an object.");
+    }
+    const conflictColumns = readColumnList(allowed, options.on, "upsert conflict target", true);
+    if (options.action !== "nothing" && options.action !== "update") {
+      throw invalidResource("upsert action must be 'nothing' or 'update'.");
+    }
+    let updateColumns: string[] = [];
+    if (options.action === "update") {
+      if (options.set === undefined) {
+        throw invalidResource("upsert action 'update' needs a set column list.");
+      }
+      updateColumns = readColumnList(allowed, options.set, "upsert SET list", true);
+    }
+    this.targetColumns = targetColumns;
+    this.targetValues = targetValues;
+    this.conflictColumns = conflictColumns;
+    this.conflictAction = options.action;
+    this.updateColumns = updateColumns;
+  }
+
+  /** Columns echoed back per affected row. At most 64; schema members only. */
+  returning(...columns: readonly (keyof Row & string)[]): this {
+    if (this.returningColumns.length + columns.length > MAX_COLUMNS) {
+      throw invalidResource("at most 64 returning columns.");
+    }
+    for (const column of columns) {
+      checkMember(this.allowed, column);
+      this.returningColumns.push(column);
+    }
+    return this;
+  }
+
+  /** Validate and return a fresh descriptor. */
+  build(): UpsertDescriptor {
+    try {
+      JSON.stringify(this.targetValues);
+    } catch {
+      throw invalidResource("upsert values must be JSON-serializable.");
+    }
+    return {
+      table: this.tableName,
+      operation: "upsert",
+      columns: [...this.targetColumns],
+      values: [...this.targetValues],
+      conflictColumns: [...this.conflictColumns],
+      conflictAction: this.conflictAction,
+      ...(this.conflictAction === "update" ? { updateColumns: [...this.updateColumns] } : {}),
+      returning: [...this.returningColumns],
     };
   }
 }

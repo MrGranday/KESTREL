@@ -22,7 +22,7 @@ import {
   revoke as revokeKeyRecord,
   type KeyRecord,
 } from "./key-lifecycle.ts";
-import { clampPageSize } from "./pagination.ts";
+import { clampPageSize, decodeCursor, encodeCursor } from "./pagination.ts";
 import {
   createProject,
   transitionProject,
@@ -455,6 +455,36 @@ export class ControlStore {
   /** Snapshot of the audit log, oldest first (bounded ring, drop-oldest). */
   listAudit(): readonly AuditRecord[] {
     return [...this.auditLog];
+  }
+
+  /**
+   * Insertion-ordered page of the audit log (oldest first; the log is a bounded
+   * drop-oldest ring, so `limit+1` items are fetched and only `limit` returned).
+   * The cursor names the positional index of the last returned row; a cursor
+   * that does not name a current row (unknown/malformed/out of range) fails
+   * closed, mirroring the other paged reads. Because the cursor is positional,
+   * once the ring starts dropping oldest rows a held cursor can shift — callers
+   * resume from an immediately-preceding page (the HTTP layer does).
+   */
+  listAuditPage(limit: unknown, cursor?: unknown): Page<AuditRecord> {
+    const size = clampPageSize(limit);
+    const start = cursor === undefined ? 0 : this.auditSeat(cursor);
+    const items = this.auditLog.slice(start, start + size);
+    const more = start + items.length < this.auditLog.length;
+    return { items, nextCursor: more ? encodeCursor([start + items.length - 1]) : null };
+  }
+
+  private auditSeat(cursor: unknown): number {
+    const values = decodeCursor(cursor);
+    const seat = values.length === 1 ? values[0] : undefined;
+    if (
+      !Number.isInteger(seat) ||
+      (seat as number) < 0 ||
+      (seat as number) >= this.auditLog.length
+    ) {
+      throw fail();
+    }
+    return (seat as number) + 1;
   }
 
   private allocateRef(): ProjectRef {

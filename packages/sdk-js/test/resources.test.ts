@@ -181,7 +181,7 @@ await describe("typed select builder (FR-DX-002)", async () => {
       .orderBy("id", "asc")
       .keyset("id")
       .build();
-    assert.equal(anchored.keysetColumn, "id");
+    assert.deepEqual(anchored.keysetColumns, ["id"]);
     // No ORDER BY at all.
     assert.throws(
       () => client().from<Doc>(schema()).select("id").keyset("id"),
@@ -190,6 +190,49 @@ await describe("typed select builder (FR-DX-002)", async () => {
     // Mismatched first key.
     assert.throws(
       () => client().from<Doc>(schema()).select("id").orderBy("title", "asc").keyset("id"),
+      /client\.invalid_config/,
+    );
+  });
+
+  await it("fr_dx_002__keyset_multi_column_prefix_and_uniform_direction", () => {
+    const anchored = client()
+      .from<Doc>(schema())
+      .select("id")
+      .orderBy("owner_id", "asc")
+      .orderBy("id", "asc")
+      .keyset("owner_id", "id")
+      .build();
+    assert.deepEqual(anchored.keysetColumns, ["owner_id", "id"]);
+    // Not a leading prefix (reversed).
+    assert.throws(
+      () =>
+        client()
+          .from<Doc>(schema())
+          .select("id")
+          .orderBy("owner_id", "asc")
+          .orderBy("id", "asc")
+          .keyset("id", "owner_id"),
+      /client\.invalid_config/,
+    );
+    // Mixed directions are refused (row-value needs one direction).
+    assert.throws(
+      () =>
+        client()
+          .from<Doc>(schema())
+          .select("id")
+          .orderBy("owner_id", "asc")
+          .orderBy("id", "desc")
+          .keyset("owner_id", "id"),
+      /client\.invalid_config/,
+    );
+    // At most 4 keyset columns.
+    assert.throws(
+      () =>
+        client()
+          .from<Doc>(schema())
+          .select("id")
+          .orderBy("owner_id", "asc")
+          .keyset("owner_id", "id", "id", "id", "id"),
       /client\.invalid_config/,
     );
   });

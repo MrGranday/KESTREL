@@ -46,6 +46,19 @@ const query = client
   .build(); // validated descriptor; unknown columns do not typecheck
 ```
 
+Keyset pagination seeks past the last-seen row; multi-column seeks use a row-value comparison and require a single direction across the seek keys (all of which must be a leading prefix of the order keys):
+
+```ts
+const nextPage = client
+  .from<Doc>({ table: "docs", columns: ["id", "owner_id"] })
+  .select("id")
+  .orderBy("owner_id", "asc")
+  .orderBy("id", "asc")
+  .keyset("owner_id", "id") // values bind at execution
+  .limit(25)
+  .build();
+```
+
 Typed mutations (validated locally, executed later):
 
 ```ts
@@ -77,7 +90,7 @@ const bulk = client
   .build();
 ```
 
-Bounds mirror the server planner (`crates/data-api`): lowercase identifiers, 64 columns, 16 filters, 4 sort keys, limit 1..1000, `in` lists of 1..100 values, `IS NULL` tests that bind nothing, keyset anchored to the first sort key; writes take 1..64 target columns with an optional `RETURNING` list and a mandatory `WHERE` for `UPDATE`/`DELETE`; upsert also takes a required `ON CONFLICT` target (1..64 columns) with `DO NOTHING` or `DO UPDATE` (a `set` list); bulk inserts take 1..1000 rows that share one column list (values flatten row-major). Values stay opaque (never rendered into strings client-side). Column names are canonical lowercase — matching Postgres and the server gate.
+Bounds mirror the server planner (`crates/data-api`): lowercase identifiers, 64 columns, 16 filters, 4 sort keys, limit 1..1000, `in` lists of 1..100 values, `IS NULL` tests that bind nothing, keyset seeking a leading prefix of the sort keys (one column, or a row-value comparison over a uniform-direction prefix); writes take 1..64 target columns with an optional `RETURNING` list and a mandatory `WHERE` for `UPDATE`/`DELETE`; upsert also takes a required `ON CONFLICT` target (1..64 columns) with `DO NOTHING` or `DO UPDATE` (a `set` list); bulk inserts take 1..1000 rows that share one column list (values flatten row-major). Values stay opaque (never rendered into strings client-side). Column names are canonical lowercase — matching Postgres and the server gate.
 
 Literal `like`/`ilike` searches: the pattern operators bind verbatim (wildcards intentional), so escape a literal term first with `escapeLikeLiteral` — it uses the same `ESCAPE '\'` the planner pins:
 

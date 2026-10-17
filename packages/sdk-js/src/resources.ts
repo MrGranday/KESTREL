@@ -88,8 +88,8 @@ export interface SelectDescriptor {
   readonly columns: string[];
   readonly filters: ResourceFilter[];
   readonly order: ResourceOrder[];
-  /** Seek column only; the cursor value binds server-side at execution. */
-  readonly keysetColumn?: string | undefined;
+  /** Seek columns (a leading sort-key prefix); cursor values bind at execution. */
+  readonly keysetColumns?: string[] | undefined;
   readonly limit: number;
 }
 
@@ -345,7 +345,7 @@ export class SelectBuilder<Row extends object> {
   private readonly selected: string[] = [];
   private readonly filters: ResourceFilter[] = [];
   private readonly order: ResourceOrder[] = [];
-  private keysetColumn: string | undefined;
+  private readonly keysetColumns: string[] = [];
   private limitValue = 100;
 
   constructor(schema: TableSchema<Row>) {
@@ -410,17 +410,32 @@ export class SelectBuilder<Row extends object> {
   }
 
   /**
-   * Seek past the row whose ordered key equals the cursor value (bound at
-   * execution). Mirrors the server rule: needs an ORDER BY whose FIRST key
-   * is this column, otherwise fail closed.
+   * Seek past the last-seen row for a leading prefix of the order keys (cursor
+   * values bind at execution). Mirrors the server rule: the columns must be a
+   * non-empty leading prefix of the `ORDER BY` keys and share one direction
+   * (the row-value requirement); otherwise fail closed.
    */
-  keyset(column: keyof Row & string): this {
-    this.checkMember(column);
-    const first = this.order[0];
-    if (first === undefined || first.column !== column) {
-      throw invalidResource("keyset column must equal the first order key.");
+  keyset(...columns: readonly (keyof Row & string)[]): this {
+    if (columns.length === 0 || columns.length > MAX_SORT_KEYS) {
+      throw invalidResource("keyset needs 1..4 columns.");
     }
-    this.keysetColumn = column;
+    if (this.keysetColumns.length > 0) {
+      throw invalidResource("keyset may only be set once.");
+    }
+    for (const [index, column] of columns.entries()) {
+      this.checkMember(column);
+      const sortKey = this.order.at(index);
+      if (sortKey === undefined || sortKey.column !== column) {
+        throw invalidResource("keyset columns must be a leading prefix of the order keys.");
+      }
+    }
+    const direction = this.order.at(0)?.direction;
+    for (let i = 1; i < columns.length; i += 1) {
+      if (this.order.at(i)?.direction !== direction) {
+        throw invalidResource("keyset columns must share one direction.");
+      }
+    }
+    this.keysetColumns.push(...columns);
     return this;
   }
 
@@ -450,7 +465,7 @@ export class SelectBuilder<Row extends object> {
       columns: [...this.selected],
       filters: this.filters.map((filter) => ({ ...filter })),
       order: this.order.map((entry) => ({ ...entry })),
-      ...(this.keysetColumn === undefined ? {} : { keysetColumn: this.keysetColumn }),
+      ...(this.keysetColumns.length === 0 ? {} : { keysetColumns: [...this.keysetColumns] }),
       limit: this.limitValue,
     };
   }

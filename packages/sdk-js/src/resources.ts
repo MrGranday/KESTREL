@@ -167,6 +167,22 @@ function checkIdentifier(name: string, what: string): void {
   }
 }
 
+/** MIRROR `crates/data-api` LIKE_ESCAPE_CHAR (the planner pins `ESCAPE '\'`). */
+const LIKE_ESCAPE_CHAR = "\\";
+
+/**
+ * Escape `%`, `_` and the escape character itself so `value` matches literally
+ * in a `like`/`ilike` filter. MIRROR `crates/data-api` `escape_like_literal`.
+ * The SDK never renders SQL: this only prepares a pattern string that is bound
+ * as a value, e.g. `where("title", "ilike", `%${escapeLikeLiteral(term)}%`)`.
+ */
+export function escapeLikeLiteral(value: string): string {
+  if (typeof value !== "string") {
+    throw invalidResource("escapeLikeLiteral expects a string.");
+  }
+  return value.replace(/[\\%_]/g, (match) => `${LIKE_ESCAPE_CHAR}${match}`);
+}
+
 /** Validate a declared table shape and detach its columns into plain strings. */
 function normalizeSchema<Row extends object>(
   schema: TableSchema<Row>,

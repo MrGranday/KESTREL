@@ -28,6 +28,7 @@ export {
   SORT_DIRECTIONS,
   SelectBuilder,
   UpsertBuilder,
+  escapeLikeLiteral,
 } from "./resources.ts";
 export type {
   DeleteDescriptor,

@@ -18,6 +18,8 @@
 
 use std::path::{Path, PathBuf};
 
+use kestrel_cli::login;
+
 /// Config file name created by `init` and read by `status`.
 pub const CONFIG_FILE: &str = "kestrel.json";
 /// Marker the scaffold config must contain (schema version 1).
@@ -50,6 +52,10 @@ pub enum CliError {
     /// invalid manifest). Detail stays out of the message; rerun against
     /// a clean tree or fix the flagged files.
     Migrate,
+    /// The command exists but its service is not available in this build
+    /// (e.g. `login` needs the auth service — ADR-012). Fails closed rather
+    /// than pretending to succeed.
+    NotImplemented,
 }
 
 impl CliError {
@@ -62,6 +68,7 @@ impl CliError {
             CliError::BadConfig => "cli.bad_config",
             CliError::Io => "cli.io_error",
             CliError::Migrate => "cli.migrate_error",
+            CliError::NotImplemented => "cli.not_implemented",
         }
     }
 }
@@ -77,6 +84,7 @@ impl std::fmt::Display for CliError {
             CliError::BadConfig => write!(f, "config is missing or unrecognized"),
             CliError::Io => write!(f, "filesystem error"),
             CliError::Migrate => write!(f, "migration planning failed"),
+            CliError::NotImplemented => write!(f, "not available in this build"),
         }
     }
 }
@@ -333,6 +341,33 @@ fn resolve_migrate_dir(dir: &Option<String>) -> Result<PathBuf, CliError> {
     }
 }
 
+/// Real transport for the device flow. The auth service (ADR-012) is not
+/// wired yet and this build makes no network calls, so it always fails
+/// closed — `login` then reports [`CliError::NotImplemented`] rather than
+/// pretending to authenticate.
+struct UnavailableTransport;
+
+impl login::Transport for UnavailableTransport {
+    fn device_grant(&self) -> Result<login::DeviceGrant, login::LoginError> {
+        Err(login::LoginError::Unavailable)
+    }
+
+    fn poll(&self, _device_code: &str) -> Result<login::VerifyResult, login::LoginError> {
+        Err(login::LoginError::Unavailable)
+    }
+}
+
+/// `login` — RFC 8628 device-authorization flow (FR-DX-001: `init`/`login`/
+/// `link`). The pure flow machine ([`login::LoginFlow`]) and its driver
+/// ([`login::run_login`]) are complete and unit-tested; only the network
+/// transport is missing, so this fails closed until the auth service lands.
+pub fn login() -> Result<login::LoginOutcome, CliError> {
+    match login::run_login(&UnavailableTransport) {
+        Ok(outcome) => Ok(outcome),
+        Err(_) => Err(CliError::NotImplemented),
+    }
+}
+
 #[cfg(test)]
 #[allow(non_snake_case)] // TESTING.md §2: test names embed requirement IDs (e.g. `fr_db_003__...`)
 mod tests {
@@ -435,6 +470,12 @@ mod tests {
         assert_eq!(CliError::BadName.code(), "cli.bad_name");
         assert_eq!(CliError::BadConfig.code(), "cli.bad_config");
         assert_eq!(CliError::Io.code(), "cli.io_error");
+        assert_eq!(CliError::NotImplemented.code(), "cli.not_implemented");
+    }
+
+    #[test]
+    fn fr_dx_001__login_fails_closed_without_transport() {
+        assert!(matches!(login(), Err(CliError::NotImplemented)));
     }
 
     #[test]
@@ -447,6 +488,7 @@ mod tests {
             CliError::AlreadyInitialized,
             CliError::BadName,
             CliError::Migrate,
+            CliError::NotImplemented,
         ] {
             let text = format!("{error}");
             assert!(!text.contains("kestrel.json"), "{text}");

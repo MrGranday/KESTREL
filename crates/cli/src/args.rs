@@ -25,6 +25,7 @@ pub enum Command {
     Status { dir: Option<String> },
     MigratePlan { dir: Option<String> },
     Completions { shell: ShellKind },
+    Login,
 }
 
 /// Parsed invocation: global flags plus one command.
@@ -125,6 +126,11 @@ pub fn parse(argv: &[String]) -> Result<Options, ParseError> {
             },
             _ => return Err(ParseError::BadArity),
         },
+        // `login` takes no positionals (device flow lands in later slices).
+        "login" => match positionals {
+            [] => Command::Login,
+            _ => return Err(ParseError::BadArity),
+        },
         _ => return Err(ParseError::UnknownCommand),
     };
     Ok(Options { json, command })
@@ -218,7 +224,7 @@ mod tests {
     fn fr_dx_001__unknown_missing_and_extra_args_fail_closed() {
         assert_eq!(parse(&argv(&[])), Err(ParseError::Usage));
         assert_eq!(parse(&argv(&["deploy"])), Err(ParseError::UnknownCommand));
-        assert_eq!(parse(&argv(&["login"])), Err(ParseError::UnknownCommand));
+        assert_eq!(parse(&argv(&["whoami"])), Err(ParseError::UnknownCommand));
         assert_eq!(parse(&argv(&["--bogus"])), Err(ParseError::UnknownCommand));
         assert_eq!(parse(&argv(&["init", "a", "b"])), Err(ParseError::BadArity));
         let many = vec!["x".to_string(); MAX_ARGS + 1];
@@ -299,6 +305,25 @@ mod tests {
             parse(&argv(&["completions", "bash", "zsh"])),
             Err(ParseError::BadArity)
         );
+    }
+
+    #[test]
+    fn fr_dx_001__login_takes_no_positionals() {
+        assert_eq!(
+            parse(&argv(&["login"])),
+            Ok(Options {
+                json: false,
+                command: Command::Login,
+            })
+        );
+        assert_eq!(
+            parse(&argv(&["--json", "login"])),
+            Ok(Options {
+                json: true,
+                command: Command::Login,
+            })
+        );
+        assert_eq!(parse(&argv(&["login", "extra"])), Err(ParseError::BadArity));
     }
 
     #[test]

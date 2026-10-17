@@ -1,7 +1,7 @@
 /**
  * `@kestrel/policy-linter` — public surface (P1-E05-T03 partial).
- * Heuristic v1; the parser-based engine replaces these internals later
- * while keeping the `Finding` shape stable.
+ * The focused parser drives the structural rules; text heuristics remain
+ * as a fail-closed fallback. The `Finding` shape stays stable.
  */
 
 export { PolicyLintError, lintPolicySet, lintSql } from "./rules.ts";

@@ -5,12 +5,19 @@
  * bounded (1 MiB input cap, linear-safe patterns — no nested quantifiers,
  * no catastrophic backtracking), no I/O, no secrets.
  *
- * Limits (documented, not hidden): this is pattern matching, not a SQL
- * parser. Dollar-quoted bodies, quoted identifiers with spaces, and comments
- * containing keywords can fool individual rules — every rule below has a
- * true/false-positive test, and the parser-based engine (FR-PS-009 full)
- * replaces these heuristics. An empty result means "no findings from these
- * rules", never "this policy is safe".
+ * Parser engine + fail-closed fallback: the focused parser (`parse.ts`) is
+ * the primary source for the policy shape (table, command, roles) and the
+ * view option (`security_invoker`), so comments, string literals, and
+ * dollar-quoted bodies can no longer fool the structural rules. When the
+ * parser returns null (shapes it does not model) the text heuristics below
+ * still govern, so behavior only ever improves — never silently drops.
+ *
+ * Limits (documented, not hidden): the *expression* rules (uid equality,
+ * helper wrapping, user_metadata, view detection on the fallback path) are
+ * still pattern matching over statement text. Every rule has a
+ * true/false-positive test; an empty result means "no findings from these
+ * rules", never "this policy is safe". The full expression engine
+ * (simulator, generated tests) is Phase-2 work.
  *
  * The `missing-leading-index` rule additionally needs index metadata
  * (`PolicyDef.indexes`): without it the rule stays silent rather than
@@ -20,6 +27,7 @@
  */
 
 import { parseSource } from "./parse.ts";
+import type { ParsedPolicy, ParsedView } from "./parse.ts";
 
 const MAX_STATEMENT_LENGTH = 1_048_576;
 const MAX_DEFS = 1000;
@@ -400,12 +408,15 @@ function uidEqualityColumns(statement: string): string[] {
   }
 }
 
-function lintPolicyStatement(statement: string): Finding[] {
+function lintPolicyStatement(statement: string, parsed: ParsedPolicy | null): Finding[] {
   const findings: Finding[] = [];
-  const table = tableOf(statement);
-  const operation = forOperation(statement);
+  // Parser first (comments/strings cannot fool it); text heuristics when the
+  // statement is outside the parser's modeled shapes.
+  const table = parsed?.table ?? tableOf(statement);
+  const operation = parsed !== null ? (parsed.command ?? "all") : forOperation(statement);
+  const hasTo = parsed !== null ? parsed.roles.length > 0 : hasToClause(statement);
 
-  if (!hasToClause(statement)) {
+  if (!hasTo) {
     findings.push({
       rule: "missing-to",
       severity: "error",
@@ -450,8 +461,12 @@ function lintPolicyStatement(statement: string): Finding[] {
   return findings;
 }
 
-function lintViewStatement(statement: string): Finding[] {
-  if (/security_invoker/i.test(statement)) {
+function lintViewStatement(statement: string, parsed: ParsedView | null): Finding[] {
+  // Parser first: only an explicit `security_invoker = true|on` option counts.
+  // Fallback regex over statement text (pre-parser behavior) keeps the rule
+  // working for view shapes the focused parser does not model.
+  const secure = parsed !== null ? parsed.invoker : /security_invoker/i.test(statement);
+  if (secure) {
     return [];
   }
   return [
@@ -459,7 +474,7 @@ function lintViewStatement(statement: string): Finding[] {
       rule: "view-without-security-invoker",
       severity: "error",
       message: "Exposed views must use security_invoker (Postgres 15+) or they bypass RLS.",
-      table: tableOf(statement),
+      table: parsed?.table ?? tableOf(statement),
     },
   ];
 }
@@ -470,13 +485,22 @@ function lintViewStatement(statement: string): Finding[] {
  */
 export function lintSql(value: unknown): Finding[] {
   const statement = checkStatement(value);
+  const parsed = parseSource(statement);
+  if (parsed?.kind === "view") {
+    return lintViewStatement(statement, parsed);
+  }
+  if (parsed?.kind === "policy") {
+    return lintPolicyStatement(statement, parsed);
+  }
+  // Parser could not model it: text heuristics decide (fail closed to the
+  // pre-parser behavior, never to "no findings").
   if (isCreateView(statement)) {
-    return lintViewStatement(statement);
+    return lintViewStatement(statement, null);
   }
   if (!isCreatePolicy(statement)) {
     return [];
   }
-  return lintPolicyStatement(statement);
+  return lintPolicyStatement(statement, null);
 }
 
 function checkIndexDef(value: unknown): IndexDef {

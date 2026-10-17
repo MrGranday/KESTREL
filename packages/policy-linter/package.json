@@ -1,7 +1,7 @@
 {
   "name": "@kestrel/policy-linter",
   "version": "0.1.0",
-  "description": "Heuristic RLS policy linter, v1 text rules (P1-E05-T03 partial; parser-based engine later)",
+  "description": "RLS policy linter: focused SQL parser drives structural rules, text heuristics fall back (P1-E05-T03 partial)",
   "license": "Apache-2.0",
   "type": "module",
   "main": "./src/index.ts",

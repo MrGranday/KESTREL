@@ -1,11 +1,13 @@
 /**
- * Focused SQL front end — P1-E05-T03 parser-assist slice, FR-PS-009 groundwork.
+ * Focused SQL front end — P1-E05-T03 parser engine, FR-PS-009.
  *
  * A tiny tokenizer plus a recursive-descent parser for exactly two shapes:
- * `CREATE POLICY …` and `CREATE [OR REPLACE] VIEW …`. Everything else
- * returns null (fail closed — callers fall back to the heuristic text
- * rules). Output carries input offsets so later slices (simulator,
- * pgTAP explanations) can slice exact source ranges.
+ * `CREATE POLICY …` and `CREATE [OR REPLACE] VIEW …`. `rules.ts` uses the
+ * structured output to drive the structural findings (table, command,
+ * roles, `security_invoker`), so comments/strings cannot fool them.
+ * Everything else returns null (fail closed — callers fall back to the
+ * heuristic text rules). Output carries input offsets so later slices
+ * (simulator, pgTAP explanations) can slice exact source ranges.
  *
  * Deliberate limits (documented, not hidden): single statements only;
  * dollar-quoted bodies are opaque; exotic quoting outside `"…"`/`'…'`

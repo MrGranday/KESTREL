@@ -14,6 +14,8 @@
  * - Reusing a key with a DIFFERENT request hash → `conflict` (fail closed:
  *   the same key must not silently mean two different requests).
  * - A key begun but not yet completed (in flight) → `in_progress`.
+ * - A failed operation releases its in-flight claim with `abort` so a retry
+ *   re-runs; a completed key is never un-done (replay stays authoritative).
  * - Entries expire after the window; a stale key behaves like a fresh one.
  * - The map is bounded ([`MAX_ENTRIES`]): expired entries are pruned first,
  *   then the oldest insertion is evicted (no unbounded growth from hostile
@@ -150,6 +152,23 @@ export class IdempotencyStore {
       return false;
     }
     existing.response = stored;
+    return true;
+  }
+
+  /**
+   * Release an in-flight claim because the operation FAILED, so a retry with
+   * the same key runs again instead of being refused as `in_progress`. Returns
+   * false and does nothing when the key is unknown, already expired, or already
+   * completed (a completed key is never un-done — replay stays authoritative).
+   */
+  abort(scope: unknown, key: unknown, now: unknown): boolean {
+    const id = entryId(checkText(scope, MAX_SCOPE_LENGTH), checkText(key, MAX_KEY_LENGTH));
+    const at = checkTime(now);
+    const existing = this.entries.get(id);
+    if (existing === undefined || existing.expiresAt <= at || existing.response !== null) {
+      return false;
+    }
+    this.entries.delete(id);
     return true;
   }
 

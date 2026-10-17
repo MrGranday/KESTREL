@@ -20,12 +20,13 @@ The full expression engine (simulator, generated tests) is Phase-2 work.
 
 ## Limits (read before trusting output)
 
-The expression rules are still pattern matching over the body text:
-comments *inside* `USING` / `WITH CHECK` can fool individual rules, and the
-fallback path is pattern-based for shapes the parser does not model (exotic
-quoting, comments anywhere in such statements). Empty output means “no
-findings from these rules”, never “this policy is safe”. The `Finding`
-shape stays stable.
+The expression rules are still pattern matching over the body text, but
+comments _inside_ `USING` / `WITH CHECK` are stripped first (`stripComments`,
+quote-aware), so they cannot fool the rules. String/quoting exotica inside a
+value can still fool them, and the fallback path is pattern-based for shapes
+the parser does not model (exotic quoting, comments anywhere in such
+statements). Empty output means “no findings from these rules”, never “this
+policy is safe”. The `Finding` shape stays stable.
 
 ```sh
 npm install

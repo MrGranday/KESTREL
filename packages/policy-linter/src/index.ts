@@ -6,7 +6,7 @@
 
 export { PolicyLintError, lintPolicySet, lintSql } from "./rules.ts";
 export type { Finding, IndexDef, PolicyDef, RuleId, Severity } from "./rules.ts";
-export { parseSource, tokenize } from "./parse.ts";
+export { parseSource, stripComments, tokenize } from "./parse.ts";
 export type { ParsedPolicy, ParsedStatement, ParsedView, Token, TokenKind } from "./parse.ts";
 export { escapeLiteral, findingsToTap } from "./pgtap.ts";
 export type { TapOptions } from "./pgtap.ts";

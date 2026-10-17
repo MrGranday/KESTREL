@@ -1,4 +1,4 @@
-# `@kestrel/policy-linter` (heuristic v1 + parser assist)
+# `@kestrel/policy-linter` (parser engine + heuristic fallback)
 
 Text-based RLS policy checks (FR-PS-009 subset, FR-SD-002, FR-DB-011): missing `TO`,
 `FOR ALL`, UPDATE-without-SELECT, null-unsafe `auth.uid()`, `user_metadata`
@@ -7,16 +7,21 @@ use, unwrapped helpers, views without `security_invoker`, and
 on its table — needs index metadata via `PolicyDef.indexes`, otherwise silent).
 
 A focused parser (`src/parse.ts`: tokenizer + `CREATE POLICY` / `CREATE VIEW`
-shapes with source offsets) assists table attribution where patterns cannot
-reach (e.g. quoted names); anything it cannot parse falls back to the
-heuristics. The full engine (simulator, generated tests) is Phase-2 work.
+shapes with source offsets) now drives the structural rules: the policy
+table, command (`FOR`), and roles (`TO`) and the view `security_invoker`
+option come from real tokens, so comments, string literals, and
+dollar-quoted bodies can no longer fool them. Anything the parser cannot
+model falls back to the text heuristics, so behavior only improves. The
+full expression engine (simulator, generated tests) is Phase-2 work.
 
 ## Limits (read before trusting output)
 
-Pattern matching, not a SQL parser: dollar-quoted bodies, exotic quoting,
-and comments can fool individual rules. Empty output means “no findings
-from these rules”, never “this policy is safe”. The parser-based engine
-replaces these heuristics; the `Finding` shape stays stable.
+The expression rules (uid equality, helper wrapping, `user_metadata`) are
+still pattern matching over statement text, and the fallback path is
+pattern-based for shapes the parser does not model: exotic quoting and
+comments can still fool individual rules there. Empty output means “no
+findings from these rules”, never “this policy is safe”. The `Finding`
+shape stays stable.
 
 ```sh
 npm install

@@ -57,6 +57,8 @@ const MAX_SORT_KEYS = 4;
 const MAX_LIMIT = 1000;
 /** MIRROR `crates/data-api` MAX_IN_LIST. */
 const MAX_IN_LIST = 100;
+/** MIRROR `crates/data-api` MAX_BULK_ROWS. */
+const MAX_BULK_ROWS = 1000;
 const MAX_SCHEMA_COLUMNS = 1024;
 
 /** Anchored single-class pattern: linear-time, no backtracking risk. */
@@ -145,6 +147,18 @@ export interface UpsertOptions<Row extends object> {
   readonly action: "nothing" | "update";
   /** Required when `action` is `"update"` (the `SET` columns). */
   readonly set?: readonly (keyof Row & string)[] | undefined;
+}
+
+/** Validated bulk (multi-row) INSERT descriptor (mirrors `plan_bulk_insert`). */
+export interface BulkInsertDescriptor {
+  readonly table: string;
+  readonly operation: "bulk_insert";
+  /** Shared target column list every row uses (1..=64 schema members). */
+  readonly columns: string[];
+  /** Row-major opaque values: row `r`, column `c` is index `r * columns.length + c`. */
+  readonly values: unknown[];
+  readonly rowCount: number;
+  readonly returning: string[];
 }
 
 function invalidResource(message: string): KestrelSdkError {
@@ -665,6 +679,99 @@ export class UpsertBuilder<Row extends object> {
       conflictColumns: [...this.conflictColumns],
       conflictAction: this.conflictAction,
       ...(this.conflictAction === "update" ? { updateColumns: [...this.updateColumns] } : {}),
+      returning: [...this.returningColumns],
+    };
+  }
+}
+
+/**
+ * Fluent bulk-INSERT builder — client-side twin of the server's
+ * `plan_bulk_insert`. Produces a validated {@link BulkInsertDescriptor} with
+ * opaque row-major values; NO SQL is built client-side.
+ *
+ * - `records` is 1..=1000 plain objects; every row MUST use the same columns
+ *   (a bulk `VALUES` shares one column list), each 1..=64 schema members,
+ *   charset gated;
+ * - values flatten row-major, matching the planner's `$n` numbering;
+ * - `returning` is optional (0..=64 schema members).
+ */
+export class BulkInsertBuilder<Row extends object> {
+  private readonly tableName: string;
+  private readonly allowed: string[];
+  private readonly targetColumns: string[];
+  private readonly targetValues: unknown[];
+  private readonly rowCount: number;
+  private readonly returningColumns: string[] = [];
+
+  constructor(schema: TableSchema<Row>, records: readonly Partial<Row>[]) {
+    const { table, allowed } = normalizeSchema(schema);
+    this.tableName = table;
+    this.allowed = allowed;
+    // Validate array-ness via an `unknown` alias: `Array.isArray(records)`
+    // would narrow the typed parameter to `any[]` and leak `any` downstream.
+    const candidate: unknown = records;
+    if (!Array.isArray(candidate) || candidate.length === 0 || candidate.length > MAX_BULK_ROWS) {
+      throw invalidResource(`bulkInsert needs 1..${MAX_BULK_ROWS} row objects.`);
+    }
+    const columns: string[] = [];
+    const values: unknown[] = [];
+    records.forEach((record, index) => {
+      if (typeof record !== "object" || record === null || Array.isArray(record)) {
+        throw invalidResource(`bulkInsert row ${index} must be a plain object.`);
+      }
+      const entries = Object.entries(record);
+      if (entries.length === 0 || entries.length > MAX_COLUMNS) {
+        throw invalidResource(`bulkInsert row ${index} needs 1..64 columns.`);
+      }
+      if (index === 0) {
+        for (const [column, value] of entries) {
+          checkMember(allowed, column);
+          columns.push(column);
+          values.push(value);
+        }
+        return;
+      }
+      if (entries.length !== columns.length) {
+        throw invalidResource("bulkInsert rows must share the same columns.");
+      }
+      const byColumn = new Map(entries);
+      for (const column of columns) {
+        if (!byColumn.has(column)) {
+          throw invalidResource("bulkInsert rows must share the same columns.");
+        }
+        values.push(byColumn.get(column));
+      }
+    });
+    this.targetColumns = columns;
+    this.targetValues = values;
+    this.rowCount = records.length;
+  }
+
+  /** Columns echoed back per affected row. At most 64; schema members only. */
+  returning(...columns: readonly (keyof Row & string)[]): this {
+    if (this.returningColumns.length + columns.length > MAX_COLUMNS) {
+      throw invalidResource("at most 64 returning columns.");
+    }
+    for (const column of columns) {
+      checkMember(this.allowed, column);
+      this.returningColumns.push(column);
+    }
+    return this;
+  }
+
+  /** Validate and return a fresh descriptor. */
+  build(): BulkInsertDescriptor {
+    try {
+      JSON.stringify(this.targetValues);
+    } catch {
+      throw invalidResource("bulkInsert values must be JSON-serializable.");
+    }
+    return {
+      table: this.tableName,
+      operation: "bulk_insert",
+      columns: [...this.targetColumns],
+      values: [...this.targetValues],
+      rowCount: this.rowCount,
       returning: [...this.returningColumns],
     };
   }

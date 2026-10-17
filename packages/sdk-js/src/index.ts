@@ -22,6 +22,7 @@ export {
 } from "./client.ts";
 export type { ClientConfig, HttpMethod, RequestOptions, SdkResponse } from "./client.ts";
 export {
+  BulkInsertBuilder,
   FILTER_OPERATORS,
   MUTATION_OPERATIONS,
   MutationBuilder,
@@ -31,6 +32,7 @@ export {
   escapeLikeLiteral,
 } from "./resources.ts";
 export type {
+  BulkInsertDescriptor,
   DeleteDescriptor,
   FilterOperator,
   InsertDescriptor,

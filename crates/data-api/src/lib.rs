@@ -2,8 +2,8 @@
 //! Data API planner stub — P1-E03-T02 (FR-API-002/003, FR-DB-002/003 partial).
 //!
 //! Pure one-statement SQL planner: `SELECT` (with filters, sorting, keyset
-//! seek) plus `INSERT` / `UPDATE` / `DELETE` and `INSERT ... ON CONFLICT`
-//! upsert (FR-API-012). Security contract
+//! seek) plus `INSERT` / `UPDATE` / `DELETE`, `INSERT ... ON CONFLICT`
+//! upsert and multi-row bulk `INSERT` (FR-API-012). Security contract
 //! (SEC-CODE-01/02, SEC-TEN-05 groundwork):
 //! - identifiers (table, columns) come from the caller's schema snapshot and
 //!   must additionally pass the charset gate — never from raw user text;
@@ -19,10 +19,13 @@
 //!   `DO NOTHING` would swallow every unique violation);
 //! - `LIKE`/`ILIKE` patterns bind verbatim (wildcards intentional) and pin
 //!   `ESCAPE '\'`; [`escape_like_literal`] turns literal text into a pattern
-//!   using the same escape character.
+//!   using the same escape character;
+//! - bulk writes share one column list across every tuple
+//!   ([`plan_bulk_insert`]), bounding `columns × rows` so a maximal batch is
+//!   always executable.
 //!
 //! Deferred (same task, later slices): multi-column keysets (row-value
-//! syntax), bulk/batch forms, execution via pooler with `SET LOCAL ROLE` +
+//! syntax), execution via pooler with `SET LOCAL ROLE` +
 //! statement timeout, HTTP wiring, RLS allow/deny tests against real
 //! Postgres. No DB, no network, no auth decisions here — and no new
 //! dependencies (std-only, SEC-SC-01).
@@ -38,6 +41,10 @@ pub const MAX_FILTERS: usize = 16;
 pub const MAX_SORT_KEYS: usize = 4;
 /// Max rows per planned statement (endpoint page caps arrive later).
 pub const MAX_LIMIT: u64 = 1000;
+/// Max rows per bulk `INSERT` (batch cap). `MAX_COLUMNS * MAX_BULK_ROWS`
+/// (64 × 1000 = 64 000) stays under Postgres' 65 535 bind-parameter limit, so
+/// a maximal batch is always executable.
+pub const MAX_BULK_ROWS: usize = 1000;
 
 /// Planner failure. Unit variants only: errors physically cannot contain
 /// caller values, so they are safe to log (SEC-LOG-01, SEC-CODE-08).
@@ -73,6 +80,8 @@ pub enum PlanError {
     /// `UPDATE ... SET` list. That is invalid or ambiguous SQL; reject it
     /// instead of letting the database guess which one wins.
     DuplicateColumn,
+    /// Bulk `INSERT` row count outside `1..=[`MAX_BULK_ROWS`]`.
+    BadBulkRows,
 }
 
 /// Planned query. `sql` carries one `$n` placeholder per [`Filter`]
@@ -573,11 +582,8 @@ fn append_returning(sql: &mut String, returning: &[&str]) {
 /// Render the shared `INSERT INTO "t" ("a", "b") VALUES ($1, $2)` head used by
 /// [`plan_insert`] and [`plan_upsert`]. One `$n` per column, in list order.
 fn append_insert_head(sql: &mut String, table: &str, columns: &[&str]) {
-    sql.push_str("INSERT INTO \"");
-    sql.push_str(table);
-    sql.push_str("\" (");
-    append_quoted_columns(sql, columns);
-    sql.push_str(") VALUES (");
+    append_insert_target(sql, table, columns);
+    sql.push_str(" VALUES (");
     for i in 1..=columns.len() {
         if i > 1 {
             sql.push_str(", ");
@@ -585,6 +591,17 @@ fn append_insert_head(sql: &mut String, table: &str, columns: &[&str]) {
         sql.push('$');
         sql.push_str(&i.to_string());
     }
+    sql.push(')');
+}
+
+/// Render the `INSERT INTO "t" ("a", "b")` target shared by the single-row and
+/// bulk insert heads (column list only, no `VALUES`). Only allow-listed,
+/// charset-gated identifiers reach here.
+fn append_insert_target(sql: &mut String, table: &str, columns: &[&str]) {
+    sql.push_str("INSERT INTO \"");
+    sql.push_str(table);
+    sql.push_str("\" (");
+    append_quoted_columns(sql, columns);
     sql.push(')');
 }
 
@@ -614,6 +631,65 @@ pub fn plan_insert(
     Ok(PlannedQuery {
         sql,
         param_count: columns.len(),
+    })
+}
+
+/// Plan a multi-row `INSERT INTO <table> (<columns>) VALUES (<row>), …,
+/// (<row>) [RETURNING …]` (FR-API-012 batch/bulk).
+///
+/// - `columns` is the shared target list for every row: 1..=[`MAX_COLUMNS`]
+///   allow-listed columns, no duplicates (as [`plan_insert`]);
+/// - `rows` is the number of tuples: 1..=[`MAX_BULK_ROWS`]. All tuples have
+///   the same width, so the executor binds values row-major — row `r` (0-based),
+///   column `c` (0-based) is placeholder `$(r * columns.len() + c + 1)`, and
+///   `param_count == columns.len() * rows`;
+/// - `returning` is optional (0..=[`MAX_COLUMNS`]) allow-listed columns.
+///
+/// Values are never rendered here: the plan is exactly one statement of
+/// placeholders, and the caller binds [`param_count`](PlannedQuery::param_count)
+/// values in that order.
+pub fn plan_bulk_insert(
+    table: &str,
+    columns: &[&str],
+    rows: usize,
+    returning: &[&str],
+    schema: &Schema<'_>,
+) -> Result<PlannedQuery, PlanError> {
+    if !is_safe_identifier(table) {
+        return Err(PlanError::BadIdentifier);
+    }
+    if !schema.tables.contains(&table) {
+        return Err(PlanError::UnknownTable);
+    }
+    check_target_columns(columns, schema)?;
+    check_returning(returning, schema)?;
+    if rows == 0 || rows > MAX_BULK_ROWS {
+        return Err(PlanError::BadBulkRows);
+    }
+    let width = columns.len();
+    let mut sql = String::new();
+    append_insert_target(&mut sql, table, columns);
+    sql.push_str(" VALUES ");
+    let mut n = 1usize;
+    for r in 0..rows {
+        if r > 0 {
+            sql.push_str(", ");
+        }
+        sql.push('(');
+        for c in 0..width {
+            if c > 0 {
+                sql.push_str(", ");
+            }
+            sql.push('$');
+            sql.push_str(&n.to_string());
+            n += 1;
+        }
+        sql.push(')');
+    }
+    append_returning(&mut sql, returning);
+    Ok(PlannedQuery {
+        sql,
+        param_count: width * rows,
     })
 }
 
@@ -1693,6 +1769,109 @@ mod tests {
             "{q:?}"
         );
         assert_eq!(q.param_count, 1);
+    }
+
+    #[test]
+    fn fr_api_012__bulk_insert_exact_sql() {
+        let (tables, cols) = schema();
+        let s = Schema {
+            tables: &tables,
+            columns: &cols,
+        };
+        let q = plan_bulk_insert("users", &["name", "email"], 2, &["id"], &s).expect("valid bulk");
+        assert_eq!(
+            q.sql,
+            "INSERT INTO \"users\" (\"name\", \"email\") VALUES ($1, $2), ($3, $4) RETURNING \"id\"",
+            "{q:?}"
+        );
+        assert_eq!(q.param_count, 4);
+    }
+
+    #[test]
+    fn fr_api_012__bulk_insert_single_row_matches_insert_shape() {
+        let (tables, cols) = schema();
+        let s = Schema {
+            tables: &tables,
+            columns: &cols,
+        };
+        let bulk = plan_bulk_insert("users", &["name"], 1, &[], &s).expect("1 row ok");
+        let single = plan_insert("users", &["name"], &[], &s).expect("insert ok");
+        assert_eq!(bulk.sql, single.sql, "{bulk:?}");
+        assert_eq!(bulk.param_count, 1);
+    }
+
+    #[test]
+    fn fr_api_012__bulk_insert_row_major_numbering() {
+        let (tables, cols) = schema();
+        let s = Schema {
+            tables: &tables,
+            columns: &cols,
+        };
+        let q = plan_bulk_insert("users", &["id"], 3, &[], &s).expect("valid bulk");
+        assert_eq!(
+            q.sql, "INSERT INTO \"users\" (\"id\") VALUES ($1), ($2), ($3)",
+            "{q:?}"
+        );
+        assert_eq!(q.param_count, 3);
+    }
+
+    #[test]
+    fn sec_code_07__bulk_insert_row_count_bounded_fail_closed() {
+        let (tables, cols) = schema();
+        let s = Schema {
+            tables: &tables,
+            columns: &cols,
+        };
+        assert_eq!(
+            plan_bulk_insert("users", &["id"], 0, &[], &s),
+            Err(PlanError::BadBulkRows)
+        );
+        let ok = plan_bulk_insert("users", &["id"], MAX_BULK_ROWS, &[], &s)
+            .expect("boundary row count valid");
+        assert_eq!(ok.param_count, MAX_BULK_ROWS);
+        assert_eq!(
+            plan_bulk_insert("users", &["id"], MAX_BULK_ROWS + 1, &[], &s),
+            Err(PlanError::BadBulkRows)
+        );
+    }
+
+    #[test]
+    fn fr_api_003__bulk_insert_identifiers_gated_and_allow_listed() {
+        let (tables, cols) = schema();
+        let s = Schema {
+            tables: &tables,
+            columns: &cols,
+        };
+        assert_eq!(
+            plan_bulk_insert("tenants", &["id"], 2, &[], &s),
+            Err(PlanError::UnknownTable)
+        );
+        assert_eq!(
+            plan_bulk_insert("users", &["password_hash"], 2, &[], &s),
+            Err(PlanError::UnknownColumn)
+        );
+        assert_eq!(
+            plan_bulk_insert("users; DROP TABLE users--", &["id"], 2, &[], &s),
+            Err(PlanError::BadIdentifier)
+        );
+        assert_eq!(
+            plan_bulk_insert("users", &["id", "id"], 2, &[], &s),
+            Err(PlanError::DuplicateColumn)
+        );
+    }
+
+    #[test]
+    fn sec_code_08__bulk_insert_errors_carry_no_caller_values() {
+        let (tables, cols) = schema();
+        let s = Schema {
+            tables: &tables,
+            columns: &cols,
+        };
+        let err =
+            plan_bulk_insert("users'); DROP TABLE tenants; --", &["id"], 2, &[], &s).unwrap_err();
+        let shown = format!("{err:?}");
+        assert!(!shown.contains("users"), "{shown}");
+        assert!(!shown.contains("tenants"), "{shown}");
     }
 
     #[test]

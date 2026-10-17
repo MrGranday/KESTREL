@@ -1,0 +1,39 @@
+# Shared identifier-charset contract fixture (FR-API-002, SEC-CODE-01).
+#
+# The Data API planner gate (crates/data-api::is_safe_identifier) and the SDK
+# client-side twin (packages/sdk-js::isValidIdentifier) MUST accept exactly the
+# same table/column identifiers, so a malformed identifier fails fast on both
+# sides and the two rules cannot drift. Consumed by BOTH implementations:
+#   - Rust: crates/data-api/src/lib.rs                  (include_str!)
+#   - TS:   packages/sdk-js/test/identifier-contract.test.ts
+#
+# Format: tab-separated fields, one case per line. Lines starting with '#'
+# and blank lines are ignored by both loaders.
+# Tokens: <EMPTY> = the empty string; <MAX> = 63 'a' characters;
+#         <OVERLONG> = 64 'a' characters (one over the 63-char limit).
+#
+# ident <input> <expected: ok|reject>
+ident	users	ok
+ident	user_accounts	ok
+ident	_private	ok
+ident	_u1	ok
+ident	_	ok
+ident	a	ok
+ident	t123	ok
+ident	users_2	ok
+ident	<MAX>	ok
+ident	1users	reject
+ident	Users	reject
+ident	userName	reject
+ident	user-accounts	reject
+ident	user.accounts	reject
+ident	user accounts	reject
+ident	user;drop	reject
+ident	user"name	reject
+ident	user'name	reject
+ident	user$name	reject
+ident	user%name	reject
+ident	<EMPTY>	reject
+ident	<OVERLONG>	reject
+ident	café	reject
+ident	naïve	reject

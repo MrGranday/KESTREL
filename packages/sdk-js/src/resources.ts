@@ -171,14 +171,25 @@ function invalidResource(message: string): KestrelSdkError {
 }
 
 function checkIdentifier(name: string, what: string): void {
-  if (
-    typeof name !== "string" ||
-    name.length === 0 ||
-    name.length > MAX_IDENTIFIER_LENGTH ||
-    !IDENTIFIER_PATTERN.test(name)
-  ) {
+  if (!isValidIdentifier(name)) {
     throw invalidResource(`${what} must be a lowercase identifier within 63 chars.`);
   }
+}
+
+/**
+ * MIRROR `crates/data-api::is_safe_identifier`: lowercase ASCII alphanumeric
+ * plus underscore, starting with a letter or underscore, within 63 chars.
+ * Exported so the shared fixture `packages/schemas/identifiers.txt` can be
+ * asserted by both the SDK (`packages/sdk-js/test/identifier-contract.test.ts`)
+ * and the Rust planner — the two charset rules cannot drift.
+ */
+export function isValidIdentifier(name: unknown): boolean {
+  return (
+    typeof name === "string" &&
+    name.length > 0 &&
+    name.length <= MAX_IDENTIFIER_LENGTH &&
+    IDENTIFIER_PATTERN.test(name)
+  );
 }
 
 /** MIRROR `crates/data-api` LIKE_ESCAPE_CHAR (the planner pins `ESCAPE '\'`). */

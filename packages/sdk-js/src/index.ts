@@ -30,6 +30,7 @@ export {
   SelectBuilder,
   UpsertBuilder,
   escapeLikeLiteral,
+  isValidIdentifier,
 } from "./resources.ts";
 export type {
   BulkInsertDescriptor,

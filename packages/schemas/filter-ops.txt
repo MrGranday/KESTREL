@@ -1,0 +1,56 @@
+# Shared filter-operator and sort-direction allow-list fixture (FR-API-003).
+#
+# The Data API planner accepts operator/direction text at the API boundary
+# (crates/data-api::{parse_filter_op,parse_sort_dir}) and the SDK mirrors the
+# SAME allow-lists (packages/sdk-js FILTER_OPERATORS / SORT_DIRECTIONS). If
+# they drift, the SDK accepts a request the planner rejects (or vice versa).
+# Consumed by BOTH implementations:
+#   - Rust: crates/data-api/src/lib.rs                    (include_str!)
+#   - TS:   packages/sdk-js/test/filter-ops-contract.test.ts
+#
+# Format: tab-separated fields, one case per line. Lines starting with '#' and
+# blank lines are ignored by both loaders.
+# Tokens: <EMPTY> = the empty string. Field 1 is `op` (comparison operator) or
+#         `sort` (ORDER BY direction); field 3 is ok|reject.
+#
+# kind <input> <ok|reject>
+op	eq	ok
+op	neq	ok
+op	gt	ok
+op	gte	ok
+op	lt	ok
+op	lte	ok
+op	like	ok
+op	ilike	ok
+op	in	ok
+op	isnull	ok
+op	isnotnull	ok
+op	EQ	reject
+op	Eq	reject
+op	eqs	reject
+op	nlike	reject
+op	notin	reject
+op	isNull	reject
+op	is_not_null	reject
+op	is not null	reject
+op	=	reject
+op	==	reject
+op	 eq	reject
+op	eq 	reject
+op	eq;drop	reject
+op	eq'or'1	reject
+op	%	reject
+op	in(	reject
+op	1eq	reject
+op	éq	reject
+op	<EMPTY>	reject
+sort	asc	ok
+sort	desc	ok
+sort	ASC	reject
+sort	Desc	reject
+sort	ascending	reject
+sort	random	reject
+sort	asc 	reject
+sort	 asc	reject
+sort	asc;desc	reject
+sort	<EMPTY>	reject

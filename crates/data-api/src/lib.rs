@@ -1140,6 +1140,44 @@ mod tests {
         assert!(checked >= 20, "fixture missing LIKE-escape cases");
     }
 
+    // Cross-language contract: the SAME fixture drives the SDK allow-lists
+    // (`packages/sdk-js/test/filter-ops-contract.test.ts`), so the operator and
+    // sort-direction sets the SDK accepts cannot drift from the planner's.
+    const FILTER_OPS_CONTRACT: &str = include_str!("../../../packages/schemas/filter-ops.txt");
+
+    #[test]
+    fn fr_api_003__shared_contract_fixture_filter_ops_and_sort_dirs() {
+        fn expand(token: &str) -> String {
+            match token {
+                "<EMPTY>" => String::new(),
+                other => other.to_string(),
+            }
+        }
+        let mut ops = 0;
+        let mut sorts = 0;
+        for line in FILTER_OPS_CONTRACT.lines().map(str::trim) {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let fields: Vec<&str> = line.split('\t').collect();
+            assert_eq!(fields.len(), 3, "{line:?}");
+            let input = expand(fields[1]);
+            let expected = fields[2] == "ok";
+            match fields[0] {
+                "op" => {
+                    assert_eq!(parse_filter_op(&input).is_some(), expected, "op={input:?}");
+                    ops += 1;
+                }
+                "sort" => {
+                    assert_eq!(parse_sort_dir(&input).is_some(), expected, "sort={input:?}");
+                    sorts += 1;
+                }
+                other => panic!("unknown fixture kind {other:?}"),
+            }
+        }
+        assert!(ops >= 20 && sorts >= 8, "fixture missing op/sort cases");
+    }
+
     #[test]
     fn fr_api_003__where_happy_path_numbered_placeholders() {
         let (tables, cols) = schema();

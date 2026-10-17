@@ -9,10 +9,15 @@
 //! proof of safety (same honesty rule as the policy linter: no findings
 //! means "nothing matched", never "safe to apply").
 //!
+//! [`diff_applied`] compares a manifest against the ordered versions a target
+//! has applied and reports drift (FR-DX-004: pending / unknown / out-of-order).
+//!
 //! Deferred (same task, later slices): SHA-256 checksums + manifest file
 //! (needs a hash dependency via ADR + 14-day rule — invented none here),
-//! apply/rollback runner with `lock_timeout`, drift diff. No I/O, no DB,
+//! apply/rollback runner with `lock_timeout`, checksum drift. No I/O, no DB,
 //! no new dependencies (std-only, SEC-SC-01).
+
+use std::collections::BTreeSet;
 
 /// Max migrations per manifest (bounded scan, SEC-CODE-07).
 pub const MAX_MIGRATIONS: usize = 1024;
@@ -221,6 +226,72 @@ pub fn assess_risk(sql: &str) -> Result<Vec<RiskFinding>, ManifestError> {
     Ok(findings)
 }
 
+/// Schema drift between a validated manifest and the versions a target
+/// database has recorded (FR-DX-004). `pending` is in manifest order; `unknown`
+/// and `out_of_order` are in applied order. Checksum drift is not covered here:
+/// no hash algorithm is chosen yet (FR-DB-005 names none).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Drift {
+    /// Manifest versions not yet applied.
+    pub pending: Vec<u32>,
+    /// Applied versions absent from the manifest (hand-applied or removed file).
+    pub unknown: Vec<u32>,
+    /// Applied-known versions numbered earlier than an already-applied version.
+    pub out_of_order: Vec<u32>,
+}
+
+impl Drift {
+    /// True when the target has a migration the manifest lacks, or applied
+    /// versions in a different order than the manifest implies.
+    pub fn has_drift(&self) -> bool {
+        !self.unknown.is_empty() || !self.out_of_order.is_empty()
+    }
+
+    /// True when the target is exactly the manifest (nothing pending, no drift).
+    pub fn is_synced(&self) -> bool {
+        self.pending.is_empty() && !self.has_drift()
+    }
+}
+
+/// Compare a validated manifest against the ordered versions a target has
+/// applied (e.g. `schema_migrations.version`, oldest first). Duplicates or an
+/// oversized list are manifest errors; pending/unknown/out-of-order are drift.
+/// Pure: no I/O, no DB — the applied list is the caller's snapshot.
+pub fn diff_applied(manifest: &Manifest, applied: &[u32]) -> Result<Drift, ManifestError> {
+    if applied.len() > MAX_MIGRATIONS {
+        return Err(ManifestError::TooMany);
+    }
+    let known: Vec<u32> = manifest.migrations.iter().map(|m| m.version).collect();
+    let mut seen: BTreeSet<u32> = BTreeSet::new();
+    let mut unknown: Vec<u32> = Vec::new();
+    let mut applied_known: Vec<u32> = Vec::new();
+    let mut out_of_order: Vec<u32> = Vec::new();
+    for &version in applied {
+        if !seen.insert(version) {
+            return Err(ManifestError::DuplicateVersion);
+        }
+        if known.binary_search(&version).is_ok() {
+            if let Some(&previous) = applied_known.last() {
+                if version < previous {
+                    out_of_order.push(version);
+                }
+            }
+            applied_known.push(version);
+        } else {
+            unknown.push(version);
+        }
+    }
+    let pending: Vec<u32> = known
+        .into_iter()
+        .filter(|version| !seen.contains(version))
+        .collect();
+    Ok(Drift {
+        pending,
+        unknown,
+        out_of_order,
+    })
+}
+
 #[cfg(test)]
 #[allow(non_snake_case)] // TESTING.md §2: test names embed requirement IDs (e.g. `fr_db_003__...`)
 mod tests {
@@ -340,5 +411,65 @@ mod tests {
         let hostile = "0001_; DROP TABLE x--.sql";
         let rendered = format!("{:?}", parse_filename(hostile).unwrap_err());
         assert!(!rendered.contains("DROP"), "{rendered}");
+    }
+
+    fn three() -> Manifest {
+        validate_manifest(&["0001_a.sql", "0002_b.sql", "0003_c.sql"]).expect("ordered ok")
+    }
+
+    #[test]
+    fn fr_dx_004__synced_target_has_no_drift() {
+        let drift = diff_applied(&three(), &[1, 2, 3]).expect("diffed");
+        assert_eq!(
+            drift,
+            Drift {
+                pending: vec![],
+                unknown: vec![],
+                out_of_order: vec![]
+            }
+        );
+        assert!(drift.is_synced());
+        assert!(!drift.has_drift());
+    }
+
+    #[test]
+    fn fr_dx_004__pending_is_manifest_order() {
+        let drift = diff_applied(&three(), &[1]).expect("diffed");
+        assert_eq!(drift.pending, vec![2, 3]);
+        assert!(drift.unknown.is_empty());
+        assert!(drift.out_of_order.is_empty());
+        // Pending is not itself drift (it is normal forward progress).
+        assert!(!drift.has_drift());
+        assert!(!drift.is_synced());
+    }
+
+    #[test]
+    fn fr_dx_004__unknown_applied_is_drift() {
+        let drift = diff_applied(&three(), &[1, 2, 9]).expect("diffed");
+        assert_eq!(drift.unknown, vec![9]);
+        assert_eq!(drift.pending, vec![3]);
+        assert!(drift.has_drift());
+    }
+
+    #[test]
+    fn fr_dx_004__out_of_order_is_drift() {
+        // 3 applied before 2: the target is not the manifest's order.
+        let drift = diff_applied(&three(), &[1, 3, 2]).expect("diffed");
+        assert_eq!(drift.out_of_order, vec![2]);
+        assert_eq!(drift.pending, Vec::<u32>::new());
+        assert!(drift.has_drift());
+    }
+
+    #[test]
+    fn fr_dx_004__duplicate_or_oversized_applied_rejected() {
+        assert_eq!(
+            diff_applied(&three(), &[1, 1]),
+            Err(ManifestError::DuplicateVersion)
+        );
+        let too_many = vec![0u32; MAX_MIGRATIONS + 1];
+        assert_eq!(
+            diff_applied(&three(), &too_many),
+            Err(ManifestError::TooMany)
+        );
     }
 }

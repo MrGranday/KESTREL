@@ -12,6 +12,7 @@
 
 mod args;
 mod commands;
+mod completion;
 
 use std::io::Write;
 
@@ -37,6 +38,12 @@ fn run(options: args::Options) -> i32 {
         }
         args::Command::Version => {
             print_version(options.json);
+            return 0;
+        }
+        args::Command::Completions { shell } => {
+            // A completion script is itself machine-readable text; `--json`
+            // has no bearing on it, so it is emitted verbatim either way.
+            println!("{}", completion::script(shell));
             return 0;
         }
         args::Command::Init { dir } => commands::init(&dir).map(Outcome::Report),
@@ -69,7 +76,7 @@ enum Outcome {
 fn print_help(json: bool) {
     if json {
         println!(
-            "{{\"ok\":true,\"commands\":[\"init\",\"status\",\"migrate plan\"],\"flags\":[\"--json\",\"--help\",\"--version\"]}}"
+            "{{\"ok\":true,\"commands\":[\"init\",\"status\",\"migrate plan\",\"completions\"],\"flags\":[\"--json\",\"--help\",\"--version\"]}}"
         );
     } else {
         println!("kestrel — project CLI (scaffold)");
@@ -80,6 +87,7 @@ fn print_help(json: bool) {
         println!("  init [dir]            Create a project directory with kestrel.json");
         println!("  status [dir]          Show project status from kestrel.json");
         println!("  migrate plan [dir]    Dry-run migration manifest + risk report");
+        println!("  completions <shell>   Print shell completion (bash|zsh|fish|powershell)");
         println!();
         println!("Flags:");
         println!("  --json     Machine-readable output");

@@ -6,6 +6,15 @@
 /// closed instead of being scanned (SEC-CODE-07).
 pub const MAX_ARGS: usize = 64;
 
+/// A shell that `completions` can emit a script for (FR-DX-009).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellKind {
+    Bash,
+    Zsh,
+    Fish,
+    PowerShell,
+}
+
 /// Parsed command. Only implemented commands exist here: anything else is a
 /// [`ParseError::UnknownCommand`], never a stub.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +24,7 @@ pub enum Command {
     Init { dir: Option<String> },
     Status { dir: Option<String> },
     MigratePlan { dir: Option<String> },
+    Completions { shell: ShellKind },
 }
 
 /// Parsed invocation: global flags plus one command.
@@ -107,9 +117,28 @@ pub fn parse(argv: &[String]) -> Result<Options, ParseError> {
             [_verb] => return Err(ParseError::UnknownCommand),
             _ => return Err(ParseError::BadArity),
         },
+        "completions" => match positionals {
+            // Exactly one shell; missing/extra is arity (BadArity) while an
+            // unrecognized shell is unknown — never a guess.
+            [shell] => Command::Completions {
+                shell: parse_shell(shell)?,
+            },
+            _ => return Err(ParseError::BadArity),
+        },
         _ => return Err(ParseError::UnknownCommand),
     };
     Ok(Options { json, command })
+}
+
+/// Map a shell word to [`ShellKind`]; unknown words fail closed.
+fn parse_shell(raw: &str) -> Result<ShellKind, ParseError> {
+    match raw {
+        "bash" => Ok(ShellKind::Bash),
+        "zsh" => Ok(ShellKind::Zsh),
+        "fish" => Ok(ShellKind::Fish),
+        "powershell" | "pwsh" => Ok(ShellKind::PowerShell),
+        _ => Err(ParseError::UnknownCommand),
+    }
 }
 
 /// At most one positional directory (`init`/`status` shape).
@@ -225,6 +254,49 @@ mod tests {
         );
         assert_eq!(
             parse(&argv(&["migrate", "plan", "a", "b"])),
+            Err(ParseError::BadArity)
+        );
+    }
+
+    #[test]
+    fn fr_dx_009__completions_parse_known_shells() {
+        for (word, shell) in [
+            ("bash", ShellKind::Bash),
+            ("zsh", ShellKind::Zsh),
+            ("fish", ShellKind::Fish),
+            ("powershell", ShellKind::PowerShell),
+            ("pwsh", ShellKind::PowerShell),
+        ] {
+            assert_eq!(
+                parse(&argv(&["completions", word])),
+                Ok(Options {
+                    json: false,
+                    command: Command::Completions { shell },
+                })
+            );
+        }
+        assert_eq!(
+            parse(&argv(&["--json", "completions", "bash"])),
+            Ok(Options {
+                json: true,
+                command: Command::Completions {
+                    shell: ShellKind::Bash,
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn fr_dx_009__completions_missing_or_unknown_shell_fails_closed() {
+        // Missing shell is arity; an unrecognized shell is unknown — never a
+        // guess that silently emits the wrong completion script.
+        assert_eq!(parse(&argv(&["completions"])), Err(ParseError::BadArity));
+        assert_eq!(
+            parse(&argv(&["completions", "tcsh"])),
+            Err(ParseError::UnknownCommand)
+        );
+        assert_eq!(
+            parse(&argv(&["completions", "bash", "zsh"])),
             Err(ParseError::BadArity)
         );
     }

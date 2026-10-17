@@ -149,8 +149,8 @@ fn print_plan(plan: &commands::PlanReport, json: bool) {
                 out.push(',');
             }
             out.push_str(&format!(
-                "{{\"file\":\"{}\",\"level\":\"{}\",\"reason\":\"{}\"}}",
-                finding.file, finding.level, finding.reason
+                "{{\"file\":\"{}\",\"level\":\"{}\",\"reason\":\"{}\",\"rollback\":\"{}\"}}",
+                finding.file, finding.level, finding.reason, finding.rollback
             ));
         }
         out.push_str("]}");
@@ -165,6 +165,7 @@ fn print_plan(plan: &commands::PlanReport, json: bool) {
         println!("dangers: {} cautions: {}", plan.dangers, plan.cautions);
         for finding in &plan.findings {
             println!("[{}] {}: {}", finding.level, finding.file, finding.reason);
+            println!("    {}", finding.rollback);
         }
     }
 }

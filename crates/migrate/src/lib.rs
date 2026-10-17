@@ -6,9 +6,9 @@
 //! [`validate_manifest`] sorts, rejects duplicates and non-increasing
 //! versions, and reports gaps. [`assess_risk`] scans statement text for
 //! destructive/lock shapes and incompatible rollout-order shapes (FR-DB-010)
-//! and classifies them — it is a review aid, not a proof of safety (same
-//! honesty rule as the policy linter: no findings means "nothing matched",
-//! never "safe to apply").
+//! and classifies them, attaching a suggested rollback note to each — it is a
+//! review aid, not a proof of safety (same honesty rule as the policy linter:
+//! no findings means "nothing matched", never "safe to apply").
 //!
 //! Deferred (same task, later slices): SHA-256 checksums + manifest file
 //! (needs a hash dependency via ADR + 14-day rule — invented none here),
@@ -64,11 +64,15 @@ pub enum RiskLevel {
     Caution,
 }
 
-/// One matched risk shape. `reason` is static text (SEC-LOG-01).
+/// One matched risk shape. `reason` and `rollback` are static text
+/// (SEC-LOG-01): `rollback` is the suggested roll-back/roll-forward note the
+/// operator carries with the change (CODING_STANDARDS.md §1), not a promise
+/// the change is reversible.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RiskFinding {
     pub level: RiskLevel,
     pub reason: &'static str,
+    pub rollback: &'static str,
 }
 
 /// Parse `NNNN_name.sql` into [`Migration`]. Lowercase canonical only —
@@ -188,43 +192,52 @@ fn contains_phrase(lower: &str, phrase: &str) -> bool {
     false
 }
 
-/// Scan one migration's SQL for lock/data-loss shapes (FR-DB-005 review
-/// aid). Matching is word-bounded and case-insensitive; findings are
-/// deduplicated by shape. Not exhaustive — unknown shapes fail closed at
-/// human review, not here.
+/// Scan one migration's SQL for lock/data-loss shapes and incompatible
+/// rollout-order shapes (FR-DB-005/010 review aid), attaching a suggested
+/// rollback note to each. Matching is word-bounded and case-insensitive;
+/// findings are deduplicated by shape. Not exhaustive — unknown shapes fail
+/// closed at human review, not here.
 pub fn assess_risk(sql: &str) -> Result<Vec<RiskFinding>, ManifestError> {
     if sql.len() > MAX_SQL_BYTES {
         return Err(ManifestError::TooLarge);
     }
     let lower = sql.to_lowercase();
     let mut findings: Vec<RiskFinding> = Vec::new();
-    let mut push = |level: RiskLevel, reason: &'static str| {
+    let mut push = |level: RiskLevel, reason: &'static str, rollback: &'static str| {
         if !findings.iter().any(|f| f.reason == reason) {
-            findings.push(RiskFinding { level, reason });
+            findings.push(RiskFinding {
+                level,
+                reason,
+                rollback,
+            });
         }
     };
     if contains_word(&lower, "truncate") {
         push(
             RiskLevel::Danger,
             "TRUNCATE takes ACCESS EXCLUSIVE and cannot roll back emptiness: needs a restore point plus approval.",
+            "Rollback: restore from the pre-apply restore point; the truncated rows are not otherwise recoverable.",
         );
     }
     if contains_word(&lower, "drop") {
         push(
             RiskLevel::Danger,
             "DROP removes objects outright: needs a restore point plus approval.",
+            "Rollback: restore from the pre-apply restore point, or recreate the object from source control when it was DDL-only.",
         );
     }
     if contains_word(&lower, "delete") && !contains_word(&lower, "where") {
         push(
             RiskLevel::Danger,
             "DELETE without WHERE empties tables: scope it or back it up first.",
+            "Rollback: restore from the pre-apply restore point; recover the rows there, not from the live table.",
         );
     }
     if contains_word(&lower, "alter") {
         push(
             RiskLevel::Caution,
             "ALTER TABLE takes locks that can block reads/writes: prefer online patterns and set lock_timeout.",
+            "Rollback: capture the prior definition in the plan first, then apply the inverse ALTER.",
         );
     }
     if contains_word(&lower, "create")
@@ -234,12 +247,14 @@ pub fn assess_risk(sql: &str) -> Result<Vec<RiskFinding>, ManifestError> {
         push(
             RiskLevel::Caution,
             "CREATE INDEX without CONCURRENTLY blocks writes: add CONCURRENTLY.",
+            "Rollback: DROP INDEX CONCURRENTLY the new index by name.",
         );
     }
     if contains_word(&lower, "constraint") {
         push(
             RiskLevel::Caution,
             "New constraints validate existing rows on write: prefer ADD CONSTRAINT NOT VALID then VALIDATE.",
+            "Rollback: drop the constraint by name once the new release no longer relies on it.",
         );
     }
     // Incompatible rollout order (FR-DB-010): a shape that is fine on a
@@ -250,6 +265,7 @@ pub fn assess_risk(sql: &str) -> Result<Vec<RiskFinding>, ManifestError> {
         push(
             RiskLevel::Caution,
             "RENAME breaks the previous release still using the old name: add the new name, backfill/dual-write, then drop the old once old code is gone.",
+            "Rollback: apply the inverse RENAME while the old release is still deployed.",
         );
     }
     if contains_word(&lower, "alter")
@@ -259,6 +275,7 @@ pub fn assess_risk(sql: &str) -> Result<Vec<RiskFinding>, ManifestError> {
         push(
             RiskLevel::Caution,
             "NOT NULL without a default rejects writes from the previous release: add the column nullable (or with a default), backfill, then enforce NOT NULL in a later step.",
+            "Rollback: ALTER COLUMN ... DROP NOT NULL, or restore the pre-apply restore point if writes already failed.",
         );
     }
     Ok(findings)
@@ -412,6 +429,29 @@ mod tests {
         assert!(!ident
             .iter()
             .any(|f| f.reason.to_lowercase().contains("rename")));
+    }
+
+    #[test]
+    fn fr_db_010__every_finding_carries_a_rollback_note() {
+        let destructive =
+            "TRUNCATE t; CREATE INDEX idx ON t (c); ALTER TABLE t RENAME COLUMN a TO b;";
+        let more = "DROP TABLE t; DELETE FROM s; ALTER TABLE t ADD CONSTRAINT c CHECK (c <> ''); ALTER TABLE t ADD COLUMN x int NOT NULL;";
+        let findings = assess_risk(destructive).expect("scanned");
+        let more = assess_risk(more).expect("scanned");
+        assert!(!findings.is_empty() && !more.is_empty());
+        for f in findings.iter().chain(more.iter()) {
+            assert!(f.rollback.starts_with("Rollback:"), "{}", f.rollback);
+        }
+    }
+
+    #[test]
+    fn fr_db_010__data_loss_rollback_names_the_restore_point() {
+        let truncate = assess_risk("TRUNCATE t;").expect("scanned");
+        assert!(truncate[0].rollback.contains("restore point"));
+        let drop = assess_risk("DROP TABLE t;").expect("scanned");
+        assert!(drop.iter().any(|f| f.rollback.contains("restore point")));
+        let wipe = assess_risk("DELETE FROM s;").expect("scanned");
+        assert!(wipe.iter().any(|f| f.rollback.contains("restore point")));
     }
 
     #[test]

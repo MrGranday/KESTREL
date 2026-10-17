@@ -233,6 +233,7 @@ pub struct PlanFinding {
     pub file: String,
     pub level: &'static str,
     pub reason: &'static str,
+    pub rollback: &'static str,
 }
 
 /// Dry-run migration plan: ordered files, gaps, and risk findings.
@@ -302,6 +303,7 @@ pub fn migrate_plan_at(path: &Path) -> Result<PlanReport, CliError> {
                 file: name.clone(),
                 level,
                 reason: risk.reason,
+                rollback: risk.rollback,
             });
         }
     }
@@ -528,6 +530,7 @@ mod tests {
         assert_eq!(report.findings.len(), 1);
         assert_eq!(report.findings[0].file, "0002_add_index.sql");
         assert_eq!(report.findings[0].level, "caution");
+        assert!(report.findings[0].rollback.starts_with("Rollback:"));
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -543,6 +546,7 @@ mod tests {
         assert_eq!(report.dangers, 1);
         assert_eq!(report.findings[0].file, "0003_wipe.sql");
         assert_eq!(report.findings[0].level, "danger");
+        assert!(report.findings[0].rollback.contains("restore point"));
         let _ = std::fs::remove_dir_all(&base);
     }
 

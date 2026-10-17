@@ -93,4 +93,23 @@ await describe("control-plane idempotency store (SRS §11.4, FR-PL-003)", async 
     assertInputError(() => store.begin("a", "b\u0000c", "h", 0), "NUL in key");
     assertInputError(() => store.begin("caf\u00e9", "k", "h", 0), "non-ASCII scope");
   });
+
+  await it("fr_pl_003__abort_releases_an_in_flight_claim", () => {
+    const store = new IdempotencyStore();
+    assert.deepEqual(store.begin("s", "k", "h", 0), { kind: "started" });
+    assert.deepEqual(store.begin("s", "k", "h", 1), { kind: "in_progress" });
+    assert.equal(store.abort("s", "k", 2), true);
+    // Claim released: the same key can run again.
+    assert.deepEqual(store.begin("s", "k", "h", 3), { kind: "started" });
+  });
+
+  await it("fr_pl_003__abort_never_undoes_a_completed_key", () => {
+    const store = new IdempotencyStore();
+    store.begin("s", "k", "h", 0);
+    store.complete("s", "k", "resp", 1);
+    assert.equal(store.abort("s", "k", 2), false);
+    assert.deepEqual(store.begin("s", "k", "h", 3), { kind: "replay", response: "resp" });
+    // Unknown / expired keys are also no-ops.
+    assert.equal(store.abort("s", "other", 3), false);
+  });
 });

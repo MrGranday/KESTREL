@@ -27,6 +27,7 @@ export {
   MutationBuilder,
   SORT_DIRECTIONS,
   SelectBuilder,
+  UpsertBuilder,
 } from "./resources.ts";
 export type {
   DeleteDescriptor,
@@ -40,4 +41,6 @@ export type {
   SortDirection,
   TableSchema,
   UpdateDescriptor,
+  UpsertDescriptor,
+  UpsertOptions,
 } from "./resources.ts";

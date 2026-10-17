@@ -5,7 +5,8 @@
 //! browser-context heuristic (defence in depth only, NOT a security
 //! boundary). Shared by every Rust service that touches the request path
 //! (gateway, data-api, auth); mirrors `services/control-plane` `src/keys.ts`
-//! (the two must agree; the cross-compat check is a follow-up).
+//! (the two must agree). A shared fixture, `packages/schemas/api-keys.txt`,
+//! is asserted by BOTH sides so they cannot drift.
 //!
 //! Fail-closed: anything unexpected is an error. Returned values never
 //! contain key material (kind/role only), so they are safe to log.
@@ -184,5 +185,93 @@ mod tests {
         assert!(!displayed.contains("supersecret"), "{displayed}");
         assert!(!displayed.contains(secret), "{displayed}");
         assert_eq!(displayed, "control.bad_request");
+    }
+
+    // Cross-language contract: the SAME fixture drives the Rust and TS
+    // implementations (`services/control-plane/test/key-contract.test.ts`),
+    // so the two classifiers cannot drift (the module doc's follow-up).
+    const CONTRACT: &str = include_str!("../../../packages/schemas/api-keys.txt");
+
+    fn expand(token: &str) -> String {
+        match token {
+            "<EMPTY>" => String::new(),
+            "<OVERLONG>" => "x".repeat(300),
+            other => other.to_string(),
+        }
+    }
+
+    fn cases(kind: &str) -> Vec<Vec<String>> {
+        CONTRACT
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(|line| line.split('\t').map(str::to_string).collect())
+            .filter(|fields: &Vec<String>| fields.first().map(String::as_str) == Some(kind))
+            .collect()
+    }
+
+    fn kind_of(token: &str) -> ApiKeyKind {
+        if token == "publishable" {
+            ApiKeyKind::Publishable
+        } else {
+            ApiKeyKind::Secret
+        }
+    }
+
+    #[test]
+    fn fr_api_013__shared_contract_fixture_key_parsing() {
+        let mut checked = 0;
+        for fields in cases("parse") {
+            assert_eq!(fields.len(), 3, "{fields:?}");
+            let input = expand(&fields[1]);
+            let got = match parse_api_key(&input) {
+                Ok(ApiKeyKind::Publishable) => "publishable",
+                Ok(ApiKeyKind::Secret) => "secret",
+                Err(_) => "ERROR",
+            };
+            assert_eq!(got, fields[2], "input={input:?}");
+            checked += 1;
+        }
+        assert!(checked >= 9, "fixture missing parse cases");
+    }
+
+    #[test]
+    fn fr_api_014__shared_contract_fixture_role_matrix() {
+        let mut checked = 0;
+        for fields in cases("role") {
+            assert_eq!(fields.len(), 4, "{fields:?}");
+            let got = match resolve_role(kind_of(&fields[1]), fields[2] == "true") {
+                ProjectRole::Anon => "anon",
+                ProjectRole::Authenticated => "authenticated",
+                ProjectRole::ServiceRole => "service_role",
+            };
+            assert_eq!(got, fields[3], "{fields:?}");
+            checked += 1;
+        }
+        assert!(checked >= 4, "fixture missing role cases");
+    }
+
+    #[test]
+    fn fr_api_013__shared_contract_fixture_browser_and_guard() {
+        let mut browsers = 0;
+        for fields in cases("browser") {
+            assert_eq!(fields.len(), 3, "{fields:?}");
+            let ua = expand(&fields[1]);
+            assert_eq!(looks_like_browser(&ua), fields[2] == "true", "ua={ua:?}");
+            browsers += 1;
+        }
+        assert!(browsers >= 5, "fixture missing browser cases");
+        let mut guards = 0;
+        for fields in cases("guard") {
+            assert_eq!(fields.len(), 4, "{fields:?}");
+            let ua = expand(&fields[2]);
+            let got = match guard_secret_key(kind_of(&fields[1]), &ua) {
+                Ok(()) => "OK",
+                Err(error) => error.code,
+            };
+            assert_eq!(got, fields[3], "{fields:?}");
+            guards += 1;
+        }
+        assert!(guards >= 3, "fixture missing guard cases");
     }
 }

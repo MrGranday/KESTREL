@@ -5,9 +5,10 @@
 //! manifest: `NNNN_name.sql` (1–6 digits, lowercase `[a-z0-9_]` name).
 //! [`validate_manifest`] sorts, rejects duplicates and non-increasing
 //! versions, and reports gaps. [`assess_risk`] scans statement text for
-//! lock/data-loss shapes and classifies them — it is a review aid, not a
-//! proof of safety (same honesty rule as the policy linter: no findings
-//! means "nothing matched", never "safe to apply").
+//! destructive/lock shapes and incompatible rollout-order shapes (FR-DB-010)
+//! and classifies them — it is a review aid, not a proof of safety (same
+//! honesty rule as the policy linter: no findings means "nothing matched",
+//! never "safe to apply").
 //!
 //! [`diff_applied`] compares a manifest against the ordered versions a target
 //! has applied and reports drift (FR-DX-004: pending / unknown / out-of-order).
@@ -169,6 +170,29 @@ fn contains_word(lower: &str, word: &str) -> bool {
     false
 }
 
+/// Word-boundary match for a multi-word phrase (single spaces, already
+/// lower-cased). Linear for the same reason as [`contains_word`].
+fn contains_phrase(lower: &str, phrase: &str) -> bool {
+    let haystack = lower.as_bytes();
+    let needle = phrase.as_bytes();
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return false;
+    }
+    for start in 0..=haystack.len() - needle.len() {
+        if &haystack[start..start + needle.len()] != needle {
+            continue;
+        }
+        let before_ok = start == 0 || !is_word_char(haystack[start - 1]);
+        let after_ok = haystack
+            .get(start + needle.len())
+            .is_none_or(|b| !is_word_char(*b));
+        if before_ok && after_ok {
+            return true;
+        }
+    }
+    false
+}
+
 /// Scan one migration's SQL for lock/data-loss shapes (FR-DB-005 review
 /// aid). Matching is word-bounded and case-insensitive; findings are
 /// deduplicated by shape. Not exhaustive — unknown shapes fail closed at
@@ -221,6 +245,25 @@ pub fn assess_risk(sql: &str) -> Result<Vec<RiskFinding>, ManifestError> {
         push(
             RiskLevel::Caution,
             "New constraints validate existing rows on write: prefer ADD CONSTRAINT NOT VALID then VALIDATE.",
+        );
+    }
+    // Incompatible rollout order (FR-DB-010): a shape that is fine on a
+    // quiesced database but breaks the PREVIOUS release still running during
+    // a rolling deploy. Distinct from lock/data-loss: the hazard is old code,
+    // not the database.
+    if contains_word(&lower, "rename") {
+        push(
+            RiskLevel::Caution,
+            "RENAME breaks the previous release still using the old name: add the new name, backfill/dual-write, then drop the old once old code is gone.",
+        );
+    }
+    if contains_word(&lower, "alter")
+        && contains_phrase(&lower, "not null")
+        && !contains_word(&lower, "default")
+    {
+        push(
+            RiskLevel::Caution,
+            "NOT NULL without a default rejects writes from the previous release: add the column nullable (or with a default), backfill, then enforce NOT NULL in a later step.",
         );
     }
     Ok(findings)
@@ -398,6 +441,48 @@ mod tests {
         let constraint =
             assess_risk("ALTER TABLE t ADD CONSTRAINT c CHECK (c <> '');").expect("scanned");
         assert!(constraint.iter().any(|f| f.level == RiskLevel::Caution));
+    }
+
+    #[test]
+    fn fr_db_010__rollout_order_shapes_flagged() {
+        // RENAME breaks the previous release still reading the old name.
+        let rename = assess_risk("ALTER TABLE t RENAME COLUMN a TO b;").expect("scanned");
+        assert!(rename.iter().any(|f| {
+            f.level == RiskLevel::Caution && f.reason.to_lowercase().contains("rename")
+        }));
+        // NOT NULL without a default on an existing table rejects old writers.
+        let add_not_null =
+            assess_risk("ALTER TABLE t ADD COLUMN c text NOT NULL;").expect("scanned");
+        assert!(add_not_null.iter().any(|f| {
+            f.level == RiskLevel::Caution && f.reason.to_lowercase().contains("not null")
+        }));
+        let set_not_null =
+            assess_risk("ALTER TABLE t ALTER COLUMN c SET NOT NULL;").expect("scanned");
+        assert!(set_not_null.iter().any(|f| {
+            f.level == RiskLevel::Caution && f.reason.to_lowercase().contains("not null")
+        }));
+    }
+
+    #[test]
+    fn fr_db_010__safe_rollout_shapes_pass_quiet() {
+        // A fresh table with NOT NULL is safe: no old release reads it.
+        let create =
+            assess_risk("CREATE TABLE t (id uuid primary key, c text NOT NULL);").expect("scanned");
+        assert!(!create
+            .iter()
+            .any(|f| f.reason.to_lowercase().contains("not null")));
+        // ADD COLUMN NOT NULL with a default is metadata-only in PG11+.
+        let defaulted =
+            assess_risk("ALTER TABLE t ADD COLUMN c text NOT NULL DEFAULT '';").expect("scanned");
+        assert!(!defaulted
+            .iter()
+            .any(|f| f.reason.to_lowercase().contains("not null")));
+        // `renamed_at` is an identifier, not a RENAME clause.
+        let ident =
+            assess_risk("ALTER TABLE t ADD COLUMN renamed_at timestamptz;").expect("scanned");
+        assert!(!ident
+            .iter()
+            .any(|f| f.reason.to_lowercase().contains("rename")));
     }
 
     #[test]

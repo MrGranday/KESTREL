@@ -1,6 +1,6 @@
 # `@kestrel/sdk-js`
 
-TypeScript SDK for Kestrel project APIs. **Partial scaffold (P1-E05-T04):** typed errors + core client + typed select + mutation/upsert builders + `LIKE`-literal escaping. `execute()` arrives with the Data API HTTP contract (P1-E03-T02 has planner only).
+TypeScript SDK for Kestrel project APIs. **Partial scaffold (P1-E05-T04):** typed errors + core client + typed select + mutation/upsert/bulk-insert builders + `LIKE`-literal escaping. `execute()` arrives with the Data API HTTP contract (P1-E03-T02 has planner only).
 
 ## Run / test
 
@@ -67,9 +67,17 @@ const upsert = client
   )
   .returning("id")
   .build();
+
+const bulk = client
+  .bulkInsert<Doc>(schema, [
+    { id: "d1", title: "a" },
+    { id: "d2", title: "b" }, // every row must share the same columns
+  ])
+  .returning("id")
+  .build();
 ```
 
-Bounds mirror the server planner (`crates/data-api`): lowercase identifiers, 64 columns, 16 filters, 4 sort keys, limit 1..1000, `in` lists of 1..100 values, `IS NULL` tests that bind nothing, keyset anchored to the first sort key; writes take 1..64 target columns with an optional `RETURNING` list and a mandatory `WHERE` for `UPDATE`/`DELETE`; upsert also takes a required `ON CONFLICT` target (1..64 columns) with `DO NOTHING` or `DO UPDATE` (a `set` list). Values stay opaque (never rendered into strings client-side). Column names are canonical lowercase — matching Postgres and the server gate.
+Bounds mirror the server planner (`crates/data-api`): lowercase identifiers, 64 columns, 16 filters, 4 sort keys, limit 1..1000, `in` lists of 1..100 values, `IS NULL` tests that bind nothing, keyset anchored to the first sort key; writes take 1..64 target columns with an optional `RETURNING` list and a mandatory `WHERE` for `UPDATE`/`DELETE`; upsert also takes a required `ON CONFLICT` target (1..64 columns) with `DO NOTHING` or `DO UPDATE` (a `set` list); bulk inserts take 1..1000 rows that share one column list (values flatten row-major). Values stay opaque (never rendered into strings client-side). Column names are canonical lowercase — matching Postgres and the server gate.
 
 Literal `like`/`ilike` searches: the pattern operators bind verbatim (wildcards intentional), so escape a literal term first with `escapeLikeLiteral` — it uses the same `ESCAPE '\'` the planner pins:
 

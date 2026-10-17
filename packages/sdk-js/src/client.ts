@@ -19,7 +19,7 @@
  */
 
 import { KestrelSdkError, parseErrorBody } from "./errors.ts";
-import { MutationBuilder, SelectBuilder, UpsertBuilder } from "./resources.ts";
+import { BulkInsertBuilder, MutationBuilder, SelectBuilder, UpsertBuilder } from "./resources.ts";
 import type { TableSchema, UpsertOptions } from "./resources.ts";
 
 /** Header names mandated by SRS §19.2 / §11.4. */
@@ -250,6 +250,17 @@ export class KestrelClient {
    */
   insert<Row extends object>(schema: TableSchema<Row>, record: Partial<Row>): MutationBuilder<Row> {
     return new MutationBuilder("insert", schema, record);
+  }
+
+  /**
+   * Start a typed bulk INSERT (multi-row `VALUES`). Every row must share the
+   * same columns; add optional `.returning(...)` then call `.build()`.
+   */
+  bulkInsert<Row extends object>(
+    schema: TableSchema<Row>,
+    records: readonly Partial<Row>[],
+  ): BulkInsertBuilder<Row> {
+    return new BulkInsertBuilder(schema, records);
   }
 
   /**

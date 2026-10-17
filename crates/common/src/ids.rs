@@ -112,4 +112,38 @@ mod tests {
         assert!(!is_valid_project_ref("short"));
         assert!(!is_valid_project_ref("abcdefghij1234567890!"));
     }
+
+    // Cross-language contract: the SAME fixture drives the control-plane TS
+    // ref parser (`services/control-plane/test/ref-contract.test.ts`), so the
+    // two `^[a-z0-9]{20}$` rules cannot drift.
+    const REF_CONTRACT: &str = include_str!("../../../packages/schemas/project-refs.txt");
+
+    #[test]
+    fn srs_11_2__shared_contract_fixture_project_ref() {
+        fn expand(token: &str) -> String {
+            match token {
+                "<EMPTY>" => String::new(),
+                "<SHORT>" => "a".repeat(19),
+                "<LONG>" => "a".repeat(21),
+                other => other.to_string(),
+            }
+        }
+        let mut checked = 0;
+        for line in REF_CONTRACT.lines().map(str::trim) {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let fields: Vec<&str> = line.split('\t').collect();
+            assert_eq!(fields.len(), 3, "{line:?}");
+            assert_eq!(fields[0], "ref", "{line:?}");
+            let input = expand(fields[1]);
+            assert_eq!(
+                is_valid_project_ref(&input),
+                fields[2] == "ok",
+                "input={input:?}"
+            );
+            checked += 1;
+        }
+        assert!(checked >= 12, "fixture missing project-ref cases");
+    }
 }

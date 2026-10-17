@@ -1,0 +1,30 @@
+# Shared project-ref contract fixture (SRS §11.2, ARCHITECTURE.md §9).
+#
+# The public tenant handle `^[a-z0-9]{20}$` is validated by BOTH
+# implementations, so routing/registry can never accept a ref the other would
+# reject. Consumed by:
+#   - Rust: crates/common::is_valid_project_ref             (include_str!)
+#   - TS:   services/control-plane/src/refs.ts::parseProjectRef (node:fs)
+#
+# Format: tab-separated fields, one case per line. Lines starting with '#'
+# and blank lines are ignored by both loaders.
+# Tokens: <EMPTY> = the empty string; <SHORT> = 19 'a' characters;
+#         <LONG> = 21 'a' characters.
+#
+# ref <input> <expected: ok|reject>
+ref	abcdefghij1234567890	ok
+ref	01234567890123456789	ok
+ref	aaaaaaaaaaaaaaaaaaaa	ok
+ref	z9z9z9z9z9z9z9z9z9z9	ok
+ref	<EMPTY>	reject
+ref	<SHORT>	reject
+ref	<LONG>	reject
+ref	ABCDEFghij1234567890	reject
+ref	abcdefghij123456789	reject
+ref	abcdefghij12345678901	reject
+ref	abcdefghij-234567890	reject
+ref	abcdefghij_234567890	reject
+ref	abcdefghij 234567890	reject
+ref	abcdefghij!234567890	reject
+ref	abcdefghij;234567890	reject
+ref	caféabcdefghij1234	reject

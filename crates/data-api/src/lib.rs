@@ -16,14 +16,16 @@
 //! - `UPDATE`/`DELETE` require a `WHERE` conjunct: full-table mutation is
 //!   refused (fail closed, ER-SF-008);
 //! - upsert always requires an explicit `ON CONFLICT` target (a bare
-//!   `DO NOTHING` would swallow every unique violation).
+//!   `DO NOTHING` would swallow every unique violation);
+//! - `LIKE`/`ILIKE` patterns bind verbatim (wildcards intentional) and pin
+//!   `ESCAPE '\'`; [`escape_like_literal`] turns literal text into a pattern
+//!   using the same escape character.
 //!
-//! Deferred (same task, later slices): literal-match escaping helpers +
-//! fuzz corpus, multi-column keysets (row-value syntax), bulk/batch forms,
-//! execution via pooler with `SET LOCAL ROLE` + statement timeout, HTTP
-//! wiring, RLS allow/deny tests against real Postgres. No DB, no network, no
-//! auth decisions here — and no new dependencies (std-only,
-//! SEC-SC-01).
+//! Deferred (same task, later slices): multi-column keysets (row-value
+//! syntax), bulk/batch forms, execution via pooler with `SET LOCAL ROLE` +
+//! statement timeout, HTTP wiring, RLS allow/deny tests against real
+//! Postgres. No DB, no network, no auth decisions here — and no new
+//! dependencies (std-only, SEC-SC-01).
 
 /// Postgres `NAMEDATALEN - 1`: identifiers longer than this cannot exist.
 pub const MAX_IDENTIFIER_LEN: usize = 63;
@@ -153,6 +155,32 @@ impl FilterOp {
             _ => "",
         }
     }
+}
+
+/// The escape character the planner pins for `LIKE`/`ILIKE`
+/// ([`FilterOp::Like`] renders `ESCAPE '\'`). [`escape_like_literal`] uses the
+/// same character, so the patterns it produces and the planner agree.
+pub const LIKE_ESCAPE_CHAR: char = '\\';
+
+/// Escape the `LIKE`/`ILIKE` metacharacters in `value` so that, used as a
+/// pattern, the result matches `value` literally. `%`, `_` and the escape
+/// character itself ([`LIKE_ESCAPE_CHAR`]) are each prefixed with the escape
+/// character; every other character is copied unchanged.
+///
+/// This is the complement of the planner's `like`/`ilike` operators: those
+/// bind patterns verbatim (wildcards are intentional), so callers wanting
+/// literal text escape first — e.g. a case-insensitive containment search over
+/// `term` binds `format!("%{}%", escape_like_literal(term))`. Pure and total:
+/// never panics, and the output is at most `2 * value.chars().count()` long.
+pub fn escape_like_literal(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        if c == LIKE_ESCAPE_CHAR || c == '%' || c == '_' {
+            out.push(LIKE_ESCAPE_CHAR);
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// Parse operator text at the API boundary. Accepts exactly
@@ -996,6 +1024,89 @@ mod tests {
                 "{q:?}"
             );
             assert_eq!(q.param_count, 1);
+        }
+    }
+
+    /// Hostile/edge inputs for the escaping helpers: wildcards, the escape
+    /// character itself, control and NUL bytes, multibyte Unicode, injection
+    /// lookalikes, and amplification bombs.
+    fn like_literal_corpus() -> Vec<String> {
+        let mut corpus = vec![
+            String::new(),
+            "%".to_string(),
+            "_".to_string(),
+            "\\".to_string(),
+            "%%__\\\\".to_string(),
+            "%_%_".to_string(),
+            "normal text".to_string(),
+            "mixed 100%_\\off".to_string(),
+            "tab\tnewline\nnul\u{0}end".to_string(),
+            "unicode \u{2713} \u{3bb} \u{65e5}\u{672c}".to_string(),
+            "\u{1f600}\u{1f600}".to_string(),
+            "' OR 1=1 --".to_string(),
+            "x%; DROP TABLE users; --".to_string(),
+            "a".repeat(MAX_IDENTIFIER_LEN),
+        ];
+        corpus.push("%".repeat(1000));
+        corpus.push("\\_%".repeat(1000));
+        corpus
+    }
+
+    /// Reference decoder for the `ESCAPE '\'` convention: drops each escape
+    /// prefix. Only used to check that escaping is exactly reversible.
+    fn unescape_like_pattern(pattern: &str) -> String {
+        let mut out = String::new();
+        let mut chars = pattern.chars();
+        while let Some(c) = chars.next() {
+            if c == LIKE_ESCAPE_CHAR {
+                out.push(chars.next().expect("escape prefix always has a successor"));
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn fr_api_003__escape_like_literal_leaves_plain_text_untouched() {
+        assert_eq!(escape_like_literal(""), "");
+        assert_eq!(escape_like_literal("hello world"), "hello world");
+        assert_eq!(escape_like_literal("MiXeD 123 !@#~"), "MiXeD 123 !@#~");
+        assert_eq!(escape_like_literal("caf\u{e9}"), "caf\u{e9}");
+    }
+
+    #[test]
+    fn fr_api_003__escape_like_literal_escapes_metacharacters() {
+        assert_eq!(escape_like_literal("%"), "\\%");
+        assert_eq!(escape_like_literal("_"), "\\_");
+        assert_eq!(escape_like_literal("\\"), "\\\\");
+        assert_eq!(escape_like_literal("%_"), "\\%\\_");
+        assert_eq!(escape_like_literal("100%_\\off"), "100\\%\\_\\\\off");
+    }
+
+    #[test]
+    fn fr_api_003__escape_char_matches_planner_pinned_escape() {
+        assert_eq!(LIKE_ESCAPE_CHAR, '\\');
+        assert!(FilterOp::Like.suffix().contains(LIKE_ESCAPE_CHAR));
+        assert!(FilterOp::Ilike.suffix().contains(LIKE_ESCAPE_CHAR));
+    }
+
+    #[test]
+    fn sec_code_02__escaped_pattern_decodes_back_to_literal() {
+        for input in like_literal_corpus() {
+            let escaped = escape_like_literal(&input);
+            assert_eq!(unescape_like_pattern(&escaped), input, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn sec_code_07__escape_like_literal_bounded_and_total() {
+        for input in like_literal_corpus() {
+            let escaped = escape_like_literal(&input);
+            assert!(
+                escaped.chars().count() <= 2 * input.chars().count(),
+                "escape must add at most one prefix per input char: {input:?}"
+            );
         }
     }
 

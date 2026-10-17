@@ -8,15 +8,19 @@
  * Parser engine + fail-closed fallback: the focused parser (`parse.ts`) is
  * the primary source for the policy shape (table, command, roles) and the
  * view option (`security_invoker`), so comments, string literals, and
- * dollar-quoted bodies can no longer fool the structural rules. When the
- * parser returns null (shapes it does not model) the text heuristics below
- * still govern, so behavior only ever improves — never silently drops.
+ * dollar-quoted bodies can no longer fool the structural rules. The
+ * *expression* rules (uid equality, helper wrapping, user_metadata) scan the
+ * parsed policy body (USING/WITH CHECK) when the parser understands the
+ * statement, so identifiers in the policy name and comments before the body
+ * no longer trigger them. When the parser returns null (shapes it does not
+ * model) the text heuristics below still govern, so behavior only ever
+ * improves — never silently drops.
  *
- * Limits (documented, not hidden): the *expression* rules (uid equality,
- * helper wrapping, user_metadata, view detection on the fallback path) are
- * still pattern matching over statement text. Every rule has a
- * true/false-positive test; an empty result means "no findings from these
- * rules", never "this policy is safe". The full expression engine
+ * Limits (documented, not hidden): the expression rules are still pattern
+ * matching over the body text (comments *inside* USING/WITH CHECK can fool
+ * them, and view detection falls back to text on unparsed shapes). Every
+ * rule has a true/false-positive test; an empty result means "no findings
+ * from these rules", never "this policy is safe". The full expression engine
  * (simulator, generated tests) is Phase-2 work.
  *
  * The `missing-leading-index` rule additionally needs index metadata
@@ -408,6 +412,33 @@ function uidEqualityColumns(statement: string): string[] {
   }
 }
 
+/**
+ * The policy's expression text (USING and WITH CHECK bodies, in source
+ * order, space-joined) — the only place a policy's logic lives. Empty when
+ * the policy has neither clause. Used so expression rules cannot be fooled
+ * by identifiers in the policy NAME or by comments before the body.
+ */
+function policyExpressionText(parsed: ParsedPolicy): string {
+  const parts: string[] = [];
+  if (parsed.using !== null) {
+    parts.push(parsed.using);
+  }
+  if (parsed.check !== null) {
+    parts.push(parsed.check);
+  }
+  return parts.join(" ");
+}
+
+/**
+ * uid equality columns for a statement: parsed policy body when the parser
+ * understands it, whole statement text otherwise (fail-closed fallback).
+ */
+function uidColumnsOf(statement: string): string[] {
+  const parsed = parseSource(statement);
+  const body = parsed?.kind === "policy" ? policyExpressionText(parsed) : statement;
+  return uidEqualityColumns(body);
+}
+
 function lintPolicyStatement(statement: string, parsed: ParsedPolicy | null): Finding[] {
   const findings: Finding[] = [];
   // Parser first (comments/strings cannot fool it); text heuristics when the
@@ -415,6 +446,8 @@ function lintPolicyStatement(statement: string, parsed: ParsedPolicy | null): Fi
   const table = parsed?.table ?? tableOf(statement);
   const operation = parsed !== null ? (parsed.command ?? "all") : forOperation(statement);
   const hasTo = parsed !== null ? parsed.roles.length > 0 : hasToClause(statement);
+  // Expression rules see only the policy body when the parser succeeded.
+  const body = parsed !== null ? policyExpressionText(parsed) : statement;
 
   if (!hasTo) {
     findings.push({
@@ -432,7 +465,7 @@ function lintPolicyStatement(statement: string, parsed: ParsedPolicy | null): Fi
       table,
     });
   }
-  if (/user_metadata/i.test(statement)) {
+  if (/user_metadata/i.test(body)) {
     findings.push({
       rule: "user-metadata",
       severity: "error",
@@ -440,7 +473,7 @@ function lintPolicyStatement(statement: string, parsed: ParsedPolicy | null): Fi
       table,
     });
   }
-  if (hasUidEquality(statement) && !hasNullGuard(statement)) {
+  if (hasUidEquality(body) && !hasNullGuard(body)) {
     findings.push({
       rule: "null-unsafe-uid",
       severity: "warning",
@@ -449,7 +482,7 @@ function lintPolicyStatement(statement: string, parsed: ParsedPolicy | null): Fi
       table,
     });
   }
-  if (!allHelpersWrapped(statement)) {
+  if (!allHelpersWrapped(body)) {
     findings.push({
       rule: "unwrapped-uid",
       severity: "warning",
@@ -572,7 +605,7 @@ export function lintPolicySet(value: unknown): Finding[] {
     for (const finding of lintSql(def.definition)) {
       findings.push({ ...finding, table: finding.table ?? def.table });
     }
-    for (const column of uidEqualityColumns(def.definition)) {
+    for (const column of uidColumnsOf(def.definition)) {
       const led = (def.indexes ?? []).some(
         (index) => index.table === def.table && index.columns[0]?.toLowerCase() === column,
       );

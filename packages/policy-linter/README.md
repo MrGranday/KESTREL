@@ -10,16 +10,20 @@ A focused parser (`src/parse.ts`: tokenizer + `CREATE POLICY` / `CREATE VIEW`
 shapes with source offsets) now drives the structural rules: the policy
 table, command (`FOR`), and roles (`TO`) and the view `security_invoker`
 option come from real tokens, so comments, string literals, and
-dollar-quoted bodies can no longer fool them. Anything the parser cannot
-model falls back to the text heuristics, so behavior only improves. The
-full expression engine (simulator, generated tests) is Phase-2 work.
+dollar-quoted bodies can no longer fool them. The expression rules (uid
+equality, helper wrapping, `user_metadata`, and the uid-equality columns
+that feed `missing-leading-index`) scan the parsed policy body
+(`USING` / `WITH CHECK`) only, so identifiers in the policy **name** and
+comments **before** the body no longer trigger them. Anything the parser
+cannot model falls back to the text heuristics, so behavior only improves.
+The full expression engine (simulator, generated tests) is Phase-2 work.
 
 ## Limits (read before trusting output)
 
-The expression rules (uid equality, helper wrapping, `user_metadata`) are
-still pattern matching over statement text, and the fallback path is
-pattern-based for shapes the parser does not model: exotic quoting and
-comments can still fool individual rules there. Empty output means “no
+The expression rules are still pattern matching over the body text:
+comments *inside* `USING` / `WITH CHECK` can fool individual rules, and the
+fallback path is pattern-based for shapes the parser does not model (exotic
+quoting, comments anywhere in such statements). Empty output means “no
 findings from these rules”, never “this policy is safe”. The `Finding`
 shape stays stable.
 

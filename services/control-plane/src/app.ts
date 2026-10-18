@@ -19,7 +19,8 @@ import { InputError } from "./errors.ts";
 import type { ControlErrorCode } from "./errors.ts";
 import { IdempotencyStore } from "./idempotency.ts";
 import { registerRoutes } from "./routes.ts";
-import { ControlStore } from "./store.ts";
+import { InMemoryControlStore } from "./store.ts";
+import type { ControlStore } from "./store.ts";
 import spec from "./openapi.json" with { type: "json" };
 
 declare module "fastify" {
@@ -48,7 +49,7 @@ export interface AppOptions {
 }
 
 export function buildApp(options: AppOptions = {}): FastifyInstance {
-  const store = options.store ?? new ControlStore();
+  const store = options.store ?? new InMemoryControlStore();
   const idempotency = options.idempotency ?? new IdempotencyStore();
   const now = options.now ?? ((): number => Date.now());
 

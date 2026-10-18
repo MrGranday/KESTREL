@@ -1,9 +1,9 @@
 /**
  * Control-plane HTTP routes — P1-E02-T01/T03 (orgs/projects/keys/audit).
  *
- * Wires the in-memory `ControlStore` + `IdempotencyStore` (the stand-in until
- * the control database + ADR-012 IdP land) behind the contract-first Fastify
- * app. Every write validates with a strict JSON schema (allow-list,
+ * Wires the {@link ControlStore} (in-memory stand-in or the Postgres
+ * repository) + `IdempotencyStore` behind the contract-first Fastify app.
+ * Every write validates with a strict JSON schema (allow-list,
  * `additionalProperties: false`, no coercion — SEC-CODE-01) and requires an
  * `Idempotency-Key` (SRS §11.4, 24 h replay). Every failure uses the SRS §11.4
  * error envelope. Reads are keyset-paginated with opaque cursors.
@@ -105,15 +105,16 @@ type IdemOutcome<T> =
  * Run one idempotent write: claim the key, run `run` on first use (releasing
  * the claim if it throws), store the response, or resolve a replay via
  * `resolveReplay`. A stored response that no longer resolves fails closed.
+ * Both callbacks may hit the store, so this is async.
  */
-function idempotent<T>(
+async function idempotent<T>(
   deps: RouteDeps,
   scope: string,
   key: string,
   hash: string,
-  run: () => { response: string; result: T },
-  resolveReplay: (response: string) => T | undefined,
-): IdemOutcome<T> {
+  run: () => Promise<{ response: string; result: T }>,
+  resolveReplay: (response: string) => Promise<T | undefined>,
+): Promise<IdemOutcome<T>> {
   const now = deps.now();
   const outcome = deps.idempotency.begin(scope, key, hash, now);
   if (outcome.kind === "conflict") {
@@ -123,14 +124,14 @@ function idempotent<T>(
     return { ok: false, retryable: true };
   }
   if (outcome.kind === "replay") {
-    const result = resolveReplay(outcome.response);
+    const result = await resolveReplay(outcome.response);
     return result === undefined
       ? { ok: false, retryable: false }
       : { ok: true, result, replayed: true };
   }
   let produced: { response: string; result: T };
   try {
-    produced = run();
+    produced = await run();
   } catch (error) {
     deps.idempotency.abort(scope, key, now);
     throw error;
@@ -291,19 +292,19 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.post<{ Body: OrgBody }>(
     "/v1/orgs",
     { schema: { body: orgCreateBodySchema, headers: idempotencyHeaderSchema } },
-    (request, reply) => {
+    async (request, reply) => {
       const key = headerValue(request, IDEMPOTENCY_KEY_HEADER);
-      const outcome = idempotent(
+      const outcome = await idempotent(
         deps,
         "orgs.create",
         key,
         hashBody(request.body),
-        () => {
-          const org = deps.store.createOrg(request.body, deps.now());
+        async () => {
+          const org = await deps.store.createOrg(request.body, deps.now());
           return { response: org.id, result: toOrg(org) };
         },
-        (response) => {
-          const org = deps.store.getOrg(response);
+        async (response) => {
+          const org = await deps.store.getOrg(response);
           return org === undefined ? undefined : toOrg(org);
         },
       );
@@ -320,8 +321,8 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.get<{ Querystring: ListQuery }>(
     "/v1/orgs",
     { schema: { querystring: listQuerySchema } },
-    (request, reply) => {
-      const page = deps.store.listOrgs(
+    async (request, reply) => {
+      const page = await deps.store.listOrgs(
         parseLimit(request.query.page_size),
         readIdCursor(request.query.cursor),
       );
@@ -332,8 +333,8 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.get<{ Params: IdParams }>(
     "/v1/orgs/:id",
     { schema: { params: idParamsSchema } },
-    (request, reply) => {
-      const org = deps.store.getOrg(request.params.id);
+    async (request, reply) => {
+      const org = await deps.store.getOrg(request.params.id);
       return org === undefined
         ? notFound(reply, request.requestId)
         : reply.code(200).send(toOrg(org));
@@ -344,16 +345,16 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.post<{ Body: ProjectBody }>(
     "/v1/projects",
     { schema: { body: projectCreateBodySchema, headers: idempotencyHeaderSchema } },
-    (request, reply) => {
+    async (request, reply) => {
       const body = request.body;
       const key = headerValue(request, IDEMPOTENCY_KEY_HEADER);
-      const outcome = idempotent(
+      const outcome = await idempotent(
         deps,
         `projects.create:${body.org_id}`,
         key,
         hashBody(body),
-        () => {
-          const project = deps.store.createProject(
+        async () => {
+          const project = await deps.store.createProject(
             {
               orgId: body.org_id,
               name: body.name,
@@ -365,8 +366,8 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
           );
           return { response: project.ref, result: toProject(project) };
         },
-        (response) => {
-          const project = deps.store.getProjectByRef(response);
+        async (response) => {
+          const project = await deps.store.getProjectByRef(response);
           return project === undefined ? undefined : toProject(project);
         },
       );
@@ -383,8 +384,8 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.get<{ Querystring: ProjectListQuery }>(
     "/v1/projects",
     { schema: { querystring: projectListQuerySchema } },
-    (request, reply) => {
-      const page = deps.store.listProjects(
+    async (request, reply) => {
+      const page = await deps.store.listProjects(
         request.query.org_id,
         parseLimit(request.query.page_size),
         readIdCursor(request.query.cursor),
@@ -396,8 +397,8 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.get<{ Params: RefParams }>(
     "/v1/projects/:ref",
     { schema: { params: refParamsSchema } },
-    (request, reply) => {
-      const project = deps.store.getProjectByRef(request.params.ref);
+    async (request, reply) => {
+      const project = await deps.store.getProjectByRef(request.params.ref);
       return project === undefined
         ? notFound(reply, request.requestId)
         : reply.code(200).send(toProject(project));
@@ -407,14 +408,14 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.post<{ Params: RefParams; Body: TransitionBody }>(
     "/v1/projects/:ref/transition",
     { schema: { params: refParamsSchema, body: transitionBodySchema } },
-    (request, reply) => {
-      const current = deps.store.getProjectByRef(request.params.ref);
+    async (request, reply) => {
+      const current = await deps.store.getProjectByRef(request.params.ref);
       if (current === undefined) {
         return notFound(reply, request.requestId);
       }
       let result;
       try {
-        result = deps.store.transition(
+        result = await deps.store.transition(
           request.params.ref,
           request.body.to,
           request.body.actor,
@@ -443,26 +444,26 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
         headers: idempotencyHeaderSchema,
       },
     },
-    (request, reply) => {
-      const project = deps.store.getProjectByRef(request.params.ref);
+    async (request, reply) => {
+      const project = await deps.store.getProjectByRef(request.params.ref);
       if (project === undefined) {
         return notFound(reply, request.requestId);
       }
       const key = headerValue(request, IDEMPOTENCY_KEY_HEADER);
-      const outcome = idempotent(
+      const outcome = await idempotent(
         deps,
         `keys.create:${project.id}`,
         key,
         hashBody(request.body),
-        () => {
-          const record = deps.store.createKey(
+        async () => {
+          const record = await deps.store.createKey(
             { projectId: project.id, kind: request.body.kind, name: request.body.name },
             deps.now(),
           );
           return { response: record.id, result: toKey(record) };
         },
-        (response) => {
-          const record = deps.store.getKey(response);
+        async (response) => {
+          const record = await deps.store.getKey(response);
           return record === undefined ? undefined : toKey(record);
         },
       );
@@ -479,12 +480,12 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.get<{ Params: RefParams; Querystring: ListQuery }>(
     "/v1/projects/:ref/keys",
     { schema: { params: refParamsSchema, querystring: listQuerySchema } },
-    (request, reply) => {
-      const project = deps.store.getProjectByRef(request.params.ref);
+    async (request, reply) => {
+      const project = await deps.store.getProjectByRef(request.params.ref);
       if (project === undefined) {
         return notFound(reply, request.requestId);
       }
-      const page = deps.store.listKeys(
+      const page = await deps.store.listKeys(
         project.id,
         parseLimit(request.query.page_size),
         readIdCursor(request.query.cursor),
@@ -496,8 +497,8 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.get<{ Params: IdParams }>(
     "/v1/keys/:id",
     { schema: { params: idParamsSchema } },
-    (request, reply) => {
-      const record = deps.store.getKey(request.params.id);
+    async (request, reply) => {
+      const record = await deps.store.getKey(request.params.id);
       return record === undefined
         ? notFound(reply, request.requestId)
         : reply.code(200).send(toKey(record));
@@ -507,14 +508,14 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.post<{ Params: IdParams; Body: RotateBody }>(
     "/v1/keys/:id/rotate",
     { schema: { params: idParamsSchema, body: rotateBodySchema } },
-    (request, reply) => {
-      const record = deps.store.getKey(request.params.id);
+    async (request, reply) => {
+      const record = await deps.store.getKey(request.params.id);
       if (record === undefined) {
         return notFound(reply, request.requestId);
       }
       let rotated;
       try {
-        rotated = deps.store.rotateKey(
+        rotated = await deps.store.rotateKey(
           request.params.id,
           request.body.actor,
           deps.now(),
@@ -533,12 +534,12 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.post<{ Params: IdParams; Body: RevokeBody }>(
     "/v1/keys/:id/revoke",
     { schema: { params: idParamsSchema, body: revokeBodySchema } },
-    (request, reply) => {
-      const record = deps.store.getKey(request.params.id);
+    async (request, reply) => {
+      const record = await deps.store.getKey(request.params.id);
       if (record === undefined) {
         return notFound(reply, request.requestId);
       }
-      const revoked = deps.store.revokeKey(request.params.id, request.body.actor, deps.now());
+      const revoked = await deps.store.revokeKey(request.params.id, request.body.actor, deps.now());
       return reply.code(200).send(toKey(revoked));
     },
   );
@@ -547,9 +548,9 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.get<{ Querystring: ListQuery }>(
     "/v1/audit",
     { schema: { querystring: listQuerySchema } },
-    (request, reply) => {
+    async (request, reply) => {
       // The audit store owns its positional cursor: pass it through unchanged.
-      const page = deps.store.listAuditPage(
+      const page = await deps.store.listAuditPage(
         parseLimit(request.query.page_size),
         request.query.cursor,
       );

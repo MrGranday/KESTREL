@@ -19,7 +19,7 @@
 import { InputError } from "./errors.ts";
 import { IdempotencyStore } from "./idempotency.ts";
 import type { KeyRecord } from "./key-lifecycle.ts";
-import { ControlStore } from "./store.ts";
+import type { ControlStore } from "./store.ts";
 
 export interface IssuedKey {
   readonly key: KeyRecord;
@@ -51,7 +51,12 @@ export class KeyIssuer {
    * and validated by the store. Throws {@link InputError} on conflict,
    * in-flight, or invalid input — never a partial success.
    */
-  issue(input: unknown, key: unknown, requestHash: unknown, now: unknown): IssuedKey {
+  async issue(
+    input: unknown,
+    key: unknown,
+    requestHash: unknown,
+    now: unknown,
+  ): Promise<IssuedKey> {
     if (!isRecord(input) || typeof input.projectId !== "string") {
       throw fail();
     }
@@ -61,7 +66,7 @@ export class KeyIssuer {
       throw fail();
     }
     if (outcome.kind === "replay") {
-      const replayed = this.store.getKey(outcome.response);
+      const replayed = await this.store.getKey(outcome.response);
       if (replayed === undefined) {
         throw fail();
       }
@@ -69,7 +74,7 @@ export class KeyIssuer {
     }
     let created: KeyRecord;
     try {
-      created = this.store.createKey(input, now);
+      created = await this.store.createKey(input, now);
     } catch (error) {
       this.idempotency.abort(scope, key, now);
       throw error;

@@ -15,6 +15,7 @@ import {
   PgProjectDatabaseAdmin,
   checkProjectDatabaseName,
   isProjectDatabaseName,
+  projectDatabaseDsn,
   projectDatabaseName,
   type ProjectDatabaseAdmin,
   type ProjectDatabaseConnection,
@@ -170,6 +171,21 @@ await describe("project database provisioning (P1-E02-T02)", async () => {
     });
     await provisioner.destroy(REF_B);
     assert.deepEqual(calls.drop, [`kestrel_project_${REF_B}`]);
+  });
+
+  await it("p1_e02_t02__connector_dsn_targets_the_project_database", () => {
+    const base = "postgres://user:secret@db.internal:5432/kestrel_control?sslmode=require";
+    const rewritten = new URL(projectDatabaseDsn(base, `kestrel_project_${REF_A}`));
+    assert.equal(rewritten.pathname, `/kestrel_project_${REF_A}`);
+    assert.equal(rewritten.host, "db.internal:5432");
+    assert.equal(rewritten.username, "user");
+    assert.equal(rewritten.searchParams.get("sslmode"), "require");
+
+    assertInputError(() => projectDatabaseDsn(base, "not_a_project_db"), "bad database");
+    assert.throws(
+      () => projectDatabaseDsn("host=localhost dbname=control", `kestrel_project_${REF_A}`),
+      /must be a URL/,
+    );
   });
 
   await it("p1_e02_t02__admin_guards_the_identifier_before_interpolation", async () => {

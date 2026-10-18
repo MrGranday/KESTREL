@@ -121,14 +121,39 @@ export class PgProjectDatabaseAdmin implements ProjectDatabaseAdmin {
 
 /**
  * Default connector: a dedicated client to `database` reusing the admin pool's
- * connection options (explicit `database` overrides the DSN's database).
+ * connection options. Note that `pg` merges a `connectionString` AFTER explicit
+ * fields, so an explicit `database` alongside a DSN is ignored; when the admin
+ * pool was configured with a DSN we therefore rewrite the DSN's database path
+ * instead.
  */
 export function pgProjectDatabaseConnector(admin: Pool): ProjectDatabaseConnector {
   return async (database) => {
-    const client = new Client({ ...admin.options, database });
+    const options = admin.options;
+    const dsn = options.connectionString;
+    const client =
+      typeof dsn === "string" && dsn.length > 0
+        ? new Client({ connectionString: projectDatabaseDsn(dsn, database) })
+        : new Client({ ...options, database, password: options.password });
     await client.connect();
     return client;
   };
+}
+
+/**
+ * Rewrite a Postgres DSN so it targets `database` (the path segment), keeping
+ * host/user/password/SSL query parameters. Fails closed on a non-URL DSN,
+ * which would otherwise silently connect to the wrong database.
+ */
+export function projectDatabaseDsn(baseDsn: string, database: string): string {
+  const db = checkProjectDatabaseName(database);
+  let url: URL;
+  try {
+    url = new URL(baseDsn);
+  } catch {
+    throw new Error("DATABASE_URL must be a URL to provision per-project databases.");
+  }
+  url.pathname = `/${db}`;
+  return url.toString();
 }
 
 export interface PgProjectDatabaseProvisionerOptions {

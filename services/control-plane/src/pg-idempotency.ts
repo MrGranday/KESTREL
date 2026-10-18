@@ -81,9 +81,11 @@ export class PgIdempotencyStore implements IdempotencyStore {
     const at = checkTime(now);
     const expiresAt = new Date(at + this.windowMs);
     return this.tx(async (client) => {
-      // Serialise every claim for this (scope, key) for the transaction.
-      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0::bigint))", [
-        `${s}\u0000${k}`,
+      // Serialise every claim for this (scope, key) for the transaction. The
+      // lock id is NUL-free (Postgres text cannot hold 0x00); prefixing the
+      // scope length keeps the mapping injective.
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0::bigint))", [
+        `${s.length}:${s}:${k}`,
       ]);
       const found = await client.query<IdempotencyRow>(
         `SELECT request_hash, response, expires_at FROM idempotency_keys

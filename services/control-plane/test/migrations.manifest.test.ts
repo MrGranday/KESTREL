@@ -12,6 +12,7 @@ const EXPECTED = [
   "0003_project_api_keys.sql",
   "0004_audit_events.sql",
   "0005_operations.sql",
+  "0006_idempotency_keys.sql",
 ];
 
 await describe("control-plane migration manifest (FR-DB-005)", async () => {

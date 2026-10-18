@@ -17,7 +17,7 @@
  */
 
 import { InputError } from "./errors.ts";
-import { IdempotencyStore } from "./idempotency.ts";
+import type { IdempotencyStore } from "./idempotency.ts";
 import type { KeyRecord } from "./key-lifecycle.ts";
 import type { ControlStore } from "./store.ts";
 
@@ -61,7 +61,7 @@ export class KeyIssuer {
       throw fail();
     }
     const scope = `${SCOPE_PREFIX}${input.projectId}`;
-    const outcome = this.idempotency.begin(scope, key, requestHash, now);
+    const outcome = await this.idempotency.begin(scope, key, requestHash, now);
     if (outcome.kind === "conflict" || outcome.kind === "in_progress") {
       throw fail();
     }
@@ -76,10 +76,10 @@ export class KeyIssuer {
     try {
       created = await this.store.createKey(input, now);
     } catch (error) {
-      this.idempotency.abort(scope, key, now);
+      await this.idempotency.abort(scope, key, now);
       throw error;
     }
-    if (!this.idempotency.complete(scope, key, created.id, now)) {
+    if (!(await this.idempotency.complete(scope, key, created.id, now))) {
       throw fail();
     }
     return { key: created, replayed: false };

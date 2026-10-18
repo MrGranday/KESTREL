@@ -19,7 +19,7 @@
  */
 
 import { InputError } from "./errors.ts";
-import { IdempotencyStore } from "./idempotency.ts";
+import type { IdempotencyStore } from "./idempotency.ts";
 import type { ControlStore } from "./store.ts";
 import type { StoredProject } from "./store.ts";
 
@@ -63,7 +63,7 @@ export class ProjectProvisioner {
       throw fail();
     }
     const scope = `${SCOPE_PREFIX}${input.orgId}`;
-    const outcome = this.idempotency.begin(scope, key, requestHash, now);
+    const outcome = await this.idempotency.begin(scope, key, requestHash, now);
     if (outcome.kind === "conflict" || outcome.kind === "in_progress") {
       throw fail();
     }
@@ -78,10 +78,10 @@ export class ProjectProvisioner {
     try {
       project = await this.store.createProject(input, now);
     } catch (error) {
-      this.idempotency.abort(scope, key, now);
+      await this.idempotency.abort(scope, key, now);
       throw error;
     }
-    if (!this.idempotency.complete(scope, key, project.ref, now)) {
+    if (!(await this.idempotency.complete(scope, key, project.ref, now))) {
       throw fail();
     }
     return { project, replayed: false };

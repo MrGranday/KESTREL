@@ -116,7 +116,7 @@ async function idempotent<T>(
   resolveReplay: (response: string) => Promise<T | undefined>,
 ): Promise<IdemOutcome<T>> {
   const now = deps.now();
-  const outcome = deps.idempotency.begin(scope, key, hash, now);
+  const outcome = await deps.idempotency.begin(scope, key, hash, now);
   if (outcome.kind === "conflict") {
     return { ok: false, retryable: false };
   }
@@ -133,10 +133,10 @@ async function idempotent<T>(
   try {
     produced = await run();
   } catch (error) {
-    deps.idempotency.abort(scope, key, now);
+    await deps.idempotency.abort(scope, key, now);
     throw error;
   }
-  if (!deps.idempotency.complete(scope, key, produced.response, now)) {
+  if (!(await deps.idempotency.complete(scope, key, produced.response, now))) {
     return { ok: false, retryable: false };
   }
   return { ok: true, result: produced.result, replayed: false };

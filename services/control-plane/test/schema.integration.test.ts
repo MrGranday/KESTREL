@@ -39,7 +39,7 @@ await integration("control-plane schema (integration)", async () => {
   before(async () => {
     await runMigrations(pool);
     await pool.query(
-      "TRUNCATE operations, audit_events, project_api_keys, projects, organizations RESTART IDENTITY CASCADE",
+      "TRUNCATE idempotency_keys, operations, audit_events, project_api_keys, projects, organizations RESTART IDENTITY CASCADE",
     );
     const org = await pool.query<{ id: string }>(
       "INSERT INTO organizations (name) VALUES ($1) RETURNING id",
@@ -215,6 +215,32 @@ await integration("control-plane schema (integration)", async () => {
         ),
       "23505",
       "duplicate idempotency key",
+    );
+  });
+
+  await it("srs_11_4__idempotency_keys_pk_and_nullable_response", async () => {
+    const expires = new Date(1_700_086_400_000);
+    await pool.query(
+      "INSERT INTO idempotency_keys (scope, key, request_hash, response, expires_at) VALUES ($1,$2,$3,$4,$5)",
+      ["orgs.create", "k1", "h1", null, expires],
+    );
+    await expectPgCode(
+      () =>
+        pool.query(
+          "INSERT INTO idempotency_keys (scope, key, request_hash, response, expires_at) VALUES ($1,$2,$3,$4,$5)",
+          ["orgs.create", "k1", "h2", "r", expires],
+        ),
+      "23505",
+      "duplicate (scope, key)",
+    );
+    await expectPgCode(
+      () =>
+        pool.query(
+          "INSERT INTO idempotency_keys (scope, key, request_hash, expires_at) VALUES ($1,$2,$3,$4)",
+          ["", "k", "h", expires],
+        ),
+      "23514",
+      "empty scope",
     );
   });
 });

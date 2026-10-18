@@ -17,7 +17,8 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { REQUEST_ID_HEADER, errorBody, newRequestId, resolveRequestId } from "./errors.ts";
 import { InputError } from "./errors.ts";
 import type { ControlErrorCode } from "./errors.ts";
-import { IdempotencyStore } from "./idempotency.ts";
+import { InMemoryIdempotencyStore } from "./idempotency.ts";
+import type { IdempotencyStore } from "./idempotency.ts";
 import { registerRoutes } from "./routes.ts";
 import { InMemoryControlStore } from "./store.ts";
 import type { ControlStore } from "./store.ts";
@@ -50,7 +51,7 @@ export interface AppOptions {
 
 export function buildApp(options: AppOptions = {}): FastifyInstance {
   const store = options.store ?? new InMemoryControlStore();
-  const idempotency = options.idempotency ?? new IdempotencyStore();
+  const idempotency = options.idempotency ?? new InMemoryIdempotencyStore();
   const now = options.now ?? ((): number => Date.now());
 
   const app = Fastify({

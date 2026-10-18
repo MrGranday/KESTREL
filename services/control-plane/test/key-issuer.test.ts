@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { InputError } from "../src/errors.ts";
-import { IdempotencyStore } from "../src/idempotency.ts";
+import { InMemoryIdempotencyStore } from "../src/idempotency.ts";
 import { KeyIssuer } from "../src/key-issuer.ts";
 import { InMemoryControlStore } from "../src/store.ts";
 
@@ -14,7 +14,7 @@ async function setup(windowMs = 1000) {
     newId: () => `id_${(n += 1)}`,
     newRef: () => `ref${String((r += 1)).padStart(17, "0")}`,
   });
-  const idempotency = new IdempotencyStore(windowMs);
+  const idempotency = new InMemoryIdempotencyStore(windowMs);
   const issuer = new KeyIssuer(store, idempotency);
   const org = await store.createOrg({ name: "acme" }, NOW);
   const project = await store.createProject({ orgId: org.id, name: "shop", tier: "S" }, NOW + 1);
@@ -71,7 +71,7 @@ await describe("idempotent API-key issuance (FR-API-011, SRS 11.4)", async () =>
 
   await it("fr_api_011__in_flight_key_is_refused", async () => {
     const { idempotency, issuer, project } = await setup();
-    idempotency.begin(`keys.create:${project.id}`, "key1", "hash1", NOW + 2);
+    await idempotency.begin(`keys.create:${project.id}`, "key1", "hash1", NOW + 2);
     await assert.rejects(issuer.issue(input(project.id), "key1", "hash1", NOW + 3), InputError);
   });
 

@@ -7,7 +7,7 @@
  * DATABASE_URL (local dev and the Windows CI job).
  */
 
-import { after, before, describe, it } from "node:test";
+import { after, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { FastifyInstance } from "fastify";
 import { Pool } from "pg";
@@ -29,9 +29,6 @@ await integration("control-plane HTTP over Postgres (integration)", async () => 
 
   before(async () => {
     await runMigrations(pool);
-    await pool.query(
-      "TRUNCATE operations, audit_events, project_api_keys, projects, organizations RESTART IDENTITY CASCADE",
-    );
     let n = 0;
     let r = 0;
     const store = new PgControlStore({
@@ -41,6 +38,12 @@ await integration("control-plane HTTP over Postgres (integration)", async () => 
     });
     app = buildApp({ store, idempotency: new IdempotencyStore(), now: () => NOW });
     await app.ready();
+  });
+
+  beforeEach(async () => {
+    await pool.query(
+      "TRUNCATE operations, audit_events, project_api_keys, projects, organizations RESTART IDENTITY CASCADE",
+    );
   });
 
   after(async () => {

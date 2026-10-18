@@ -60,6 +60,10 @@ import type { ControlStore } from "./store.ts";
 const PG_UNIQUE_VIOLATION = "23505";
 const PG_FOREIGN_KEY_VIOLATION = "23503";
 const PG_CHECK_VIOLATION = "23514";
+const PG_INVALID_TEXT_REPRESENTATION = "22P02";
+
+/** A canonical 8-4-4-4-12 hex UUID (the shape of every `uuid` column here). */
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface PgControlStoreOptions {
   /** Connection pool over the control database (migrations already applied). */
@@ -117,11 +121,26 @@ function toInputError(error: unknown): never {
   if (
     isPgError(error, PG_UNIQUE_VIOLATION) ||
     isPgError(error, PG_FOREIGN_KEY_VIOLATION) ||
-    isPgError(error, PG_CHECK_VIOLATION)
+    isPgError(error, PG_CHECK_VIOLATION) ||
+    isPgError(error, PG_INVALID_TEXT_REPRESENTATION)
   ) {
     throw fail();
   }
   throw error;
+}
+
+/**
+ * Validate an id destined for a `uuid` column. `checkId` only bounds the text
+ * (it is also used for free-form actors), so without this a malformed id would
+ * reach Postgres and surface a driver error; in-memory lookups treat such ids
+ * as simply absent. Rejecting here keeps both stores' semantics identical.
+ */
+function checkUuid(value: unknown): string {
+  const id = checkId(value);
+  if (!UUID_PATTERN.test(id)) {
+    throw fail();
+  }
+  return id;
 }
 
 function toOrg(row: OrgRow): OrgRecord {
@@ -230,7 +249,7 @@ export class PgControlStore implements ControlStore {
     const name = checkText(input.name, MAX_ORG_NAME);
     const plan = checkPlan(input.plan);
     const at = checkTime(now);
-    const id = checkId(this.newId());
+    const id = checkUuid(this.newId());
     return this.tx(async (client) => {
       let row: OrgRow | undefined;
       try {
@@ -252,9 +271,11 @@ export class PgControlStore implements ControlStore {
   }
 
   async getOrg(id: unknown): Promise<OrgRecord | undefined> {
-    const res = await this.pool.query<OrgRow>(`SELECT * FROM organizations WHERE id = $1`, [
-      checkId(id),
-    ]);
+    const key = checkId(id);
+    if (!UUID_PATTERN.test(key)) {
+      return undefined;
+    }
+    const res = await this.pool.query<OrgRow>(`SELECT * FROM organizations WHERE id = $1`, [key]);
     const row = res.rows[0];
     return row === undefined ? undefined : toOrg(row);
   }
@@ -269,7 +290,7 @@ export class PgControlStore implements ControlStore {
       );
       rows = res.rows;
     } else {
-      const after = checkId(cursor);
+      const after = checkUuid(cursor);
       const seek = await this.pool.query<{ created_at: Date; id: string }>(
         `SELECT created_at, id FROM organizations WHERE id = $1`,
         [after],
@@ -297,12 +318,12 @@ export class PgControlStore implements ControlStore {
     if (!isRecord(input)) {
       throw fail();
     }
-    const orgId = checkId(input.orgId);
+    const orgId = checkUuid(input.orgId);
     const region = checkRegion(input.region ?? DEFAULT_REGION);
     const tier = checkTier(input.tier);
     const at = checkTime(now);
     const suppliedRef = input.ref === undefined ? null : checkRef(input.ref);
-    const id = checkId(this.newId());
+    const id = checkUuid(this.newId());
     const base = createProject({ id, orgId, name: input.name }, at);
     return this.tx(async (client) => {
       const org = await client.query(`SELECT 1 FROM organizations WHERE id = $1`, [orgId]);
@@ -365,7 +386,7 @@ export class PgControlStore implements ControlStore {
     limit: unknown,
     cursor?: unknown,
   ): Promise<Page<StoredProject>> {
-    const org = checkId(orgId);
+    const org = checkUuid(orgId);
     const exists = await this.pool.query(`SELECT 1 FROM organizations WHERE id = $1`, [org]);
     if (exists.rowCount === 0) {
       throw fail();
@@ -379,7 +400,7 @@ export class PgControlStore implements ControlStore {
       );
       rows = res.rows;
     } else {
-      const after = checkId(cursor);
+      const after = checkUuid(cursor);
       const seek = await this.pool.query<{ created_at: Date; id: string }>(
         `SELECT created_at, id FROM projects WHERE id = $1 AND org_id = $2`,
         [after, org],
@@ -403,9 +424,9 @@ export class PgControlStore implements ControlStore {
     if (!isRecord(input)) {
       throw fail();
     }
-    const projectId = checkId(input.projectId);
+    const projectId = checkUuid(input.projectId);
     const at = checkTime(now);
-    const id = checkId(this.newId());
+    const id = checkUuid(this.newId());
     const key = createKeyRecord({ id, projectId, kind: input.kind, name: input.name }, at);
     return this.tx(async (client) => {
       const project = await client.query(`SELECT 1 FROM projects WHERE id = $1`, [projectId]);
@@ -437,15 +458,19 @@ export class PgControlStore implements ControlStore {
   }
 
   async getKey(id: unknown): Promise<KeyRecord | undefined> {
+    const key = checkId(id);
+    if (!UUID_PATTERN.test(key)) {
+      return undefined;
+    }
     const res = await this.pool.query<KeyRow>(`SELECT * FROM project_api_keys WHERE id = $1`, [
-      checkId(id),
+      key,
     ]);
     const row = res.rows[0];
     return row === undefined ? undefined : toKey(row);
   }
 
   async listKeys(projectId: unknown, limit: unknown, cursor?: unknown): Promise<Page<KeyRecord>> {
-    const project = checkId(projectId);
+    const project = checkUuid(projectId);
     const exists = await this.pool.query(`SELECT 1 FROM projects WHERE id = $1`, [project]);
     if (exists.rowCount === 0) {
       throw fail();
@@ -459,7 +484,7 @@ export class PgControlStore implements ControlStore {
       );
       rows = res.rows;
     } else {
-      const after = checkId(cursor);
+      const after = checkUuid(cursor);
       const seek = await this.pool.query<{ created_at: Date; id: string }>(
         `SELECT created_at, id FROM project_api_keys WHERE id = $1 AND project_id = $2`,
         [after, project],

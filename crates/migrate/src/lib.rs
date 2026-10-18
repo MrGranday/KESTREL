@@ -201,6 +201,45 @@ fn contains_phrase(lower: &str, phrase: &str) -> bool {
     false
 }
 
+/// True when the token immediately before byte offset `pos` (skipping spaces) is
+/// the word `on` — i.e. the `DELETE` at `pos` is the referential action of an
+/// `ON DELETE ...` foreign-key clause, not a statement of its own.
+fn preceded_by_on(haystack: &[u8], pos: usize) -> bool {
+    let mut end = pos;
+    while end > 0 && haystack[end - 1].is_ascii_whitespace() {
+        end -= 1;
+    }
+    let mut start = end;
+    while start > 0 && is_word_char(haystack[start - 1]) {
+        start -= 1;
+    }
+    start < end && &haystack[start..end] == b"on"
+}
+
+/// Word-bounded `DELETE` that is a statement keyword, ignoring the
+/// `ON DELETE <action>` referential clauses in foreign keys. A migration with
+/// both a real `DELETE` and an FK is still flagged.
+fn contains_destructive_delete(lower: &str) -> bool {
+    let haystack = lower.as_bytes();
+    let needle = b"delete";
+    if haystack.len() < needle.len() {
+        return false;
+    }
+    for start in 0..=haystack.len() - needle.len() {
+        if &haystack[start..start + needle.len()] != needle {
+            continue;
+        }
+        let before_ok = start == 0 || !is_word_char(haystack[start - 1]);
+        let after_ok = haystack
+            .get(start + needle.len())
+            .is_none_or(|b| !is_word_char(*b));
+        if before_ok && after_ok && !preceded_by_on(haystack, start) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Scan one migration's SQL for lock/data-loss shapes and incompatible
 /// rollout-order shapes (FR-DB-005/010 review aid), attaching a suggested
 /// rollback note to each. Matching is word-bounded and case-insensitive;
@@ -235,7 +274,7 @@ pub fn assess_risk(sql: &str) -> Result<Vec<RiskFinding>, ManifestError> {
             "Rollback: restore from the pre-apply restore point, or recreate the object from source control when it was DDL-only.",
         );
     }
-    if contains_word(&lower, "delete") && !contains_word(&lower, "where") {
+    if contains_destructive_delete(&lower) && !contains_word(&lower, "where") {
         push(
             RiskLevel::Danger,
             "DELETE without WHERE empties tables: scope it or back it up first.",
@@ -527,6 +566,22 @@ mod tests {
         assert!(!concurrent.iter().any(|f| f.level == RiskLevel::Caution));
         let plain_table = assess_risk("CREATE TABLE t (id uuid primary key);").expect("scanned");
         assert!(plain_table.is_empty());
+    }
+
+    #[test]
+    fn fr_db_010__foreign_key_delete_clause_is_not_a_wipe() {
+        // `ON DELETE CASCADE` on a FK is not a DELETE statement: no danger.
+        let fk = assess_risk(
+            "CREATE TABLE kids (id uuid primary key, parent uuid references parents(id) on delete cascade);",
+        )
+        .expect("scanned");
+        assert!(!fk.iter().any(|f| f.level == RiskLevel::Danger));
+        // A real DELETE alongside an FK clause is still flagged.
+        let mixed = assess_risk(
+            "CREATE TABLE kids (parent uuid references parents(id) on delete cascade); DELETE FROM kids;",
+        )
+        .expect("scanned");
+        assert!(mixed.iter().any(|f| f.level == RiskLevel::Danger));
     }
 
     #[test]

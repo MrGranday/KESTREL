@@ -48,3 +48,9 @@ export type {
   UpsertDescriptor,
   UpsertOptions,
 } from "./resources.ts";
+
+// Control-plane admin surface (orgs, projects, keys, audit). Also available
+// under the `control` namespace to avoid clashing with project-client names.
+export * as control from "./control/index.ts";
+export { ControlClient, createControlClient, newIdempotencyKey } from "./control/index.ts";
+export type { ControlClientConfig, ControlResponse } from "./control/index.ts";

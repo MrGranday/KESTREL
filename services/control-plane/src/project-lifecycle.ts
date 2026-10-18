@@ -23,7 +23,7 @@ import { InputError } from "./errors.ts";
 export type ProjectStatus =
   "provisioning" | "active" | "suspended" | "deleting" | "deleted" | "failed";
 
-const PROJECT_STATUSES: readonly ProjectStatus[] = [
+export const PROJECT_STATUSES: readonly ProjectStatus[] = [
   "provisioning",
   "active",
   "suspended",

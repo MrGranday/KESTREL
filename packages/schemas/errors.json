@@ -94,6 +94,12 @@
       "docs": "https://docs.example.com/errors/control_not_found"
     },
     {
+      "code": "control.conflict",
+      "message": "Conflicting request.",
+      "retryable": false,
+      "docs": "https://docs.example.com/errors/control_conflict"
+    },
+    {
       "code": "control.not_implemented",
       "message": "Not implemented yet.",
       "retryable": false,

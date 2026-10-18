@@ -25,6 +25,9 @@ const MAX_KEY_LENGTH = 256;
 const MAX_UA_LENGTH = 1024;
 
 export type ApiKeyKind = "publishable" | "secret";
+
+/** Allow-list of key kinds (single source of truth for the wire contract). */
+export const API_KEY_KINDS: readonly ApiKeyKind[] = ["publishable", "secret"];
 export type ProjectRole = "anon" | "authenticated" | "service_role";
 
 export type KeyErrorCode = "control.bad_request" | "auth.invalid_credentials";

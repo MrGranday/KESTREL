@@ -16,6 +16,11 @@ import { InMemoryIdempotencyStore } from "./idempotency.ts";
 import type { IdempotencyStore } from "./idempotency.ts";
 import { runMigrations } from "./migrations.ts";
 import { PgIdempotencyStore } from "./pg-idempotency.ts";
+import {
+  pgProjectDatabaseProvisioner,
+  type ProjectDatabaseProvisioner,
+} from "./project-database.ts";
+import { readProjectTemplate } from "./project-template.ts";
 import { PgControlStore } from "./pg-store.ts";
 import { InMemoryControlStore } from "./store.ts";
 import type { ControlStore } from "./store.ts";
@@ -31,6 +36,11 @@ export interface ControlPlaneRuntime {
   readonly app: FastifyInstance;
   readonly store: ControlStore;
   readonly idempotency: IdempotencyStore;
+  /**
+   * Per-project database provisioning (FR-DB-001/FR-SD-001). Present only in
+   * the durable runtime; the in-memory stand-in has no data plane.
+   */
+  readonly projectDatabases: ProjectDatabaseProvisioner | null;
   /** True when backed by Postgres (`DATABASE_URL` set), false for in-memory. */
   readonly durable: boolean;
   /** Stop accepting requests and release the pool (idempotent). */
@@ -58,7 +68,9 @@ export async function buildRuntime(env: RuntimeEnv): Promise<ControlPlaneRuntime
   const dsn = env.DATABASE_URL;
   if (dsn !== undefined && dsn.length > 0) {
     const pool = new Pool({ connectionString: dsn });
+    let template: string;
     try {
+      template = await readProjectTemplate();
       await runMigrations(pool);
     } catch (error) {
       await pool.end();
@@ -66,11 +78,13 @@ export async function buildRuntime(env: RuntimeEnv): Promise<ControlPlaneRuntime
     }
     const store = new PgControlStore({ pool });
     const idempotency = new PgIdempotencyStore({ pool });
+    const projectDatabases = pgProjectDatabaseProvisioner(pool, template);
     const app = buildApp({ store, idempotency });
     return {
       app,
       store,
       idempotency,
+      projectDatabases,
       durable: true,
       close: async () => {
         await app.close();
@@ -85,6 +99,7 @@ export async function buildRuntime(env: RuntimeEnv): Promise<ControlPlaneRuntime
     app,
     store,
     idempotency,
+    projectDatabases: null,
     durable: false,
     close: async () => {
       await app.close();

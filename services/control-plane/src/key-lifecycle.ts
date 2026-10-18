@@ -19,6 +19,9 @@ import type { ApiKeyKind } from "./keys.ts";
 
 export type KeyStatus = "active" | "retiring" | "revoked";
 
+/** Allow-list of key statuses (single source of truth for the wire contract). */
+export const KEY_STATUSES: readonly KeyStatus[] = ["active", "retiring", "revoked"];
+
 const MAX_ID_LENGTH = 128;
 const MAX_NAME_LENGTH = 64;
 const MAX_GRACE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days

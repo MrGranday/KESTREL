@@ -1,0 +1,81 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Kestrel control-plane wire contract",
+  "description": "Field-name and enum contract for control-plane success bodies (SRS 11.2). Asserted by BOTH services/control-plane/src/dto.ts (mappers) and packages/sdk-js (control parsers) so the admin SDK and the server cannot drift.",
+  "resources": {
+    "org": {
+      "fields": ["id", "name", "plan", "created_at"],
+      "required": ["id", "name", "plan", "created_at"]
+    },
+    "project": {
+      "fields": [
+        "id",
+        "org_id",
+        "ref",
+        "name",
+        "region",
+        "tier",
+        "lifecycle",
+        "generation",
+        "created_at",
+        "updated_at"
+      ],
+      "required": [
+        "id",
+        "org_id",
+        "ref",
+        "name",
+        "region",
+        "tier",
+        "lifecycle",
+        "generation",
+        "created_at",
+        "updated_at"
+      ]
+    },
+    "key": {
+      "fields": [
+        "id",
+        "project_id",
+        "kind",
+        "name",
+        "status",
+        "created_at",
+        "grace_until",
+        "last_used_at"
+      ],
+      "required": [
+        "id",
+        "project_id",
+        "kind",
+        "name",
+        "status",
+        "created_at",
+        "grace_until",
+        "last_used_at"
+      ]
+    },
+    "audit": {
+      "fields": ["actor", "action", "target", "at", "from", "to"],
+      "required": ["actor", "action", "target", "at"]
+    },
+    "list": {
+      "fields": ["items", "next_cursor"],
+      "required": ["items", "next_cursor"]
+    },
+    "transition": {
+      "fields": ["project", "changed"],
+      "required": ["project", "changed"]
+    },
+    "error": {
+      "fields": ["code", "message", "request_id", "retryable"],
+      "required": ["code", "message", "request_id", "retryable"]
+    }
+  },
+  "enums": {
+    "tier": ["S", "D", "E"],
+    "lifecycle": ["provisioning", "active", "suspended", "deleting", "deleted", "failed"],
+    "key_kind": ["publishable", "secret"],
+    "key_status": ["active", "retiring", "revoked"]
+  }
+}

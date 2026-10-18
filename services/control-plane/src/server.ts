@@ -1,0 +1,93 @@
+/**
+ * Control-plane composition root — P1-E02-T01.
+ *
+ * Turns environment configuration into a ready {@link ControlPlaneRuntime}:
+ * with `DATABASE_URL` set it migrates the control database and wires the
+ * durable `PgControlStore` + `PgIdempotencyStore` (one shared pool); without
+ * it, the deterministic in-memory stand-ins. Keeping the decision in one place
+ * means `app.ts`/`routes.ts` never branch on the environment, and tests can
+ * assert the in-memory path without a database.
+ */
+
+import type { FastifyInstance } from "fastify";
+import { Pool } from "pg";
+import { buildApp } from "./app.ts";
+import { InMemoryIdempotencyStore } from "./idempotency.ts";
+import type { IdempotencyStore } from "./idempotency.ts";
+import { runMigrations } from "./migrations.ts";
+import { PgIdempotencyStore } from "./pg-idempotency.ts";
+import { PgControlStore } from "./pg-store.ts";
+import { InMemoryControlStore } from "./store.ts";
+import type { ControlStore } from "./store.ts";
+
+/** The (only) environment the composition root reads. */
+export interface RuntimeEnv {
+  readonly DATABASE_URL?: string | undefined;
+  readonly PORT?: string | undefined;
+  readonly HOST?: string | undefined;
+}
+
+export interface ControlPlaneRuntime {
+  readonly app: FastifyInstance;
+  readonly store: ControlStore;
+  readonly idempotency: IdempotencyStore;
+  /** True when backed by Postgres (`DATABASE_URL` set), false for in-memory. */
+  readonly durable: boolean;
+  /** Stop accepting requests and release the pool (idempotent). */
+  close(): Promise<void>;
+}
+
+const DEFAULT_PORT = 3001;
+
+/** Parse `PORT` (default 3001) or throw on anything outside 1..65535. */
+export function parsePort(raw: string | undefined): number {
+  if (raw === undefined || raw === "") return DEFAULT_PORT;
+  const port = Number(raw);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error("PORT must be an integer in 1..65535.");
+  }
+  return port;
+}
+
+/**
+ * Build the runtime from `env`. When durable, migrations are applied before
+ * the app is built; a migration failure closes the pool and rejects so the
+ * process never starts against a half-migrated database.
+ */
+export async function buildRuntime(env: RuntimeEnv): Promise<ControlPlaneRuntime> {
+  const dsn = env.DATABASE_URL;
+  if (dsn !== undefined && dsn.length > 0) {
+    const pool = new Pool({ connectionString: dsn });
+    try {
+      await runMigrations(pool);
+    } catch (error) {
+      await pool.end();
+      throw error;
+    }
+    const store = new PgControlStore({ pool });
+    const idempotency = new PgIdempotencyStore({ pool });
+    const app = buildApp({ store, idempotency });
+    return {
+      app,
+      store,
+      idempotency,
+      durable: true,
+      close: async () => {
+        await app.close();
+        await pool.end();
+      },
+    };
+  }
+  const store = new InMemoryControlStore();
+  const idempotency = new InMemoryIdempotencyStore();
+  const app = buildApp({ store, idempotency });
+  return {
+    app,
+    store,
+    idempotency,
+    durable: false,
+    close: async () => {
+      await app.close();
+    },
+  };
+}

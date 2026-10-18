@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../src/app.ts";
-import { IdempotencyStore } from "../src/idempotency.ts";
+import { InMemoryIdempotencyStore } from "../src/idempotency.ts";
+import type { IdempotencyStore } from "../src/idempotency.ts";
 import { InMemoryControlStore } from "../src/store.ts";
 import type { ControlStore } from "../src/store.ts";
 
@@ -19,7 +20,7 @@ export function makeApp(start = 1_700_000_000_000): Harness {
     newId: () => `id_${(n += 1)}`,
     newRef: () => `ref${String((r += 1)).padStart(17, "0")}`,
   });
-  const idempotency = new IdempotencyStore();
+  const idempotency = new InMemoryIdempotencyStore();
   const clock = { value: start };
   const app = buildApp({ store, idempotency, now: () => clock.value });
   return { app, store, idempotency, clock };

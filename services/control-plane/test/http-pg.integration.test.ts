@@ -1,10 +1,10 @@
 /**
  * Control-plane HTTP over PgControlStore (needs a real Postgres).
  *
- * Wires the Fastify app to the Postgres repository and exercises the routes
- * end-to-end, proving the async store contract is honoured through the HTTP
- * layer (idempotent writes, transitions, keys, audit). Skipped without
- * DATABASE_URL (local dev and the Windows CI job).
+ * Wires the Fastify app to the Postgres repository and durable idempotency
+ * store and exercises the routes end-to-end, proving the async store contract
+ * is honoured through the HTTP layer (idempotent writes, transitions, keys,
+ * audit). Skipped without DATABASE_URL (local dev and the Windows CI job).
  */
 
 import { after, before, beforeEach, describe, it } from "node:test";
@@ -12,8 +12,8 @@ import assert from "node:assert/strict";
 import type { FastifyInstance } from "fastify";
 import { Pool } from "pg";
 import { buildApp } from "../src/app.ts";
-import { IdempotencyStore } from "../src/idempotency.ts";
 import { runMigrations } from "../src/migrations.ts";
+import { PgIdempotencyStore } from "../src/pg-idempotency.ts";
 import { PgControlStore } from "../src/pg-store.ts";
 
 const dsn = process.env["DATABASE_URL"];
@@ -36,13 +36,13 @@ await integration("control-plane HTTP over Postgres (integration)", async () => 
       newId: () => `00000000-0000-4000-8000-${String((n += 1)).padStart(12, "0")}`,
       newRef: () => `hx${String((r += 1)).padStart(18, "0")}`,
     });
-    app = buildApp({ store, idempotency: new IdempotencyStore(), now: () => NOW });
+    app = buildApp({ store, idempotency: new PgIdempotencyStore({ pool }), now: () => NOW });
     await app.ready();
   });
 
   beforeEach(async () => {
     await pool.query(
-      "TRUNCATE operations, audit_events, project_api_keys, projects, organizations RESTART IDENTITY CASCADE",
+      "TRUNCATE idempotency_keys, operations, audit_events, project_api_keys, projects, organizations RESTART IDENTITY CASCADE",
     );
   });
 
@@ -132,5 +132,47 @@ await integration("control-plane HTTP over Postgres (integration)", async () => 
 
     const missing = await app.inject({ method: "GET", url: `/v1/projects/${"0".repeat(20)}` });
     assert.equal(missing.statusCode, 404);
+  });
+
+  await it("srs_11_4__replay_survives_a_new_app_and_store_instance", async () => {
+    // First app claims and completes the key.
+    const first = await app.inject({
+      method: "POST",
+      url: "/v1/orgs",
+      headers: { [IDEM]: "dur-1" },
+      payload: { name: "durable" },
+    });
+    assert.equal(first.statusCode, 201);
+    const orgId = first.json<{ id: string }>().id;
+
+    // A brand-new app over brand-new store objects (same database) must replay
+    // from the durable idempotency row, not from any in-process state.
+    let n = 100;
+    const replayStore = new PgControlStore({
+      pool,
+      newId: () => `00000000-0000-4000-8000-${String((n += 1)).padStart(12, "0")}`,
+    });
+    const replayApp = buildApp({
+      store: replayStore,
+      idempotency: new PgIdempotencyStore({ pool }),
+      now: () => NOW,
+    });
+    await replayApp.ready();
+    try {
+      const replay = await replayApp.inject({
+        method: "POST",
+        url: "/v1/orgs",
+        headers: { [IDEM]: "dur-1" },
+        payload: { name: "durable" },
+      });
+      assert.equal(replay.statusCode, 201);
+      assert.equal(replay.headers["idempotency-replay"], "true");
+      assert.equal(replay.json<{ id: string }>().id, orgId);
+
+      const count = await pool.query<{ n: string }>("SELECT count(*) AS n FROM organizations");
+      assert.equal(count.rows[0]?.n, "1");
+    } finally {
+      await replayApp.close();
+    }
   });
 });

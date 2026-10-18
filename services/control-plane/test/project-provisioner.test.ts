@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { InputError } from "../src/errors.ts";
-import { IdempotencyStore } from "../src/idempotency.ts";
+import { InMemoryIdempotencyStore } from "../src/idempotency.ts";
 import { InMemoryControlStore } from "../src/store.ts";
 import { ProjectProvisioner } from "../src/project-provisioner.ts";
 
@@ -14,7 +14,7 @@ async function setup(windowMs = 1000) {
     newId: () => `id_${(n += 1)}`,
     newRef: () => `ref${String((r += 1)).padStart(17, "0")}`,
   });
-  const idempotency = new IdempotencyStore(windowMs);
+  const idempotency = new InMemoryIdempotencyStore(windowMs);
   const provisioner = new ProjectProvisioner(store, idempotency);
   const org = await store.createOrg({ name: "acme" }, NOW);
   return { store, idempotency, provisioner, org };
@@ -71,7 +71,7 @@ await describe("idempotent project provisioning (FR-PL-003, SRS 11.4)", async ()
 
   await it("fr_pl_003__in_flight_key_is_refused", async () => {
     const { idempotency, provisioner, org } = await setup();
-    idempotency.begin(`projects.create:${org.id}`, "key1", "hash1", NOW);
+    await idempotency.begin(`projects.create:${org.id}`, "key1", "hash1", NOW);
     await assert.rejects(
       provisioner.provision(input(org.id), "key1", "hash1", NOW + 1),
       InputError,

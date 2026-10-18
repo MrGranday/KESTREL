@@ -9,6 +9,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
+    "test:integration": "node --test test/*.integration.test.ts",
+    "migrate": "node scripts/migrate.ts",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -18,12 +20,14 @@
     "node": ">=24.19.0"
   },
   "dependencies": {
-    "fastify": "5.12.5"
+    "fastify": "5.12.5",
+    "pg": "8.23.1"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@kestrel/sdk-js": "file:../../packages/sdk-js",
     "@types/node": "24.19.0",
+    "@types/pg": "8.23.1",
     "eslint": "10.11.0",
     "eslint-plugin-security": "4.1.0",
     "globals": "17.12.0",

@@ -16,9 +16,11 @@
 # (test-kit / policy-linter / studio join when their branches merge).
 #
 # NOT yet in CI (follow-ups, each needs its own verification):
-# integration/isolation/contract suites (need Postgres harness), secret
-# scanning (enable push protection + secret scanning in repo settings),
-# dependency audit + licence check + SBOM, tofu validate/plan, fuzz smoke.
+# isolation/contract suites (need the Postgres harness), secret scanning
+# (enable push protection + secret scanning in repo settings), dependency
+# audit + licence check + SBOM, tofu validate/plan, fuzz smoke.
+# The control-plane schema integration test now runs in `node-integration`
+# (Postgres service); broader isolation/contract suites stay out for now.
 
 name: ci
 
@@ -74,3 +76,37 @@ jobs:
       - run: npm run lint
       - run: npm run format:check
       - run: npm test
+
+  # Control-plane schema against a real Postgres (SRS §11.2 invariants behind
+  # the API validation). ubuntu-latest so the `postgres` service works; the
+  # windows `node` job above skips these `*.integration.test.ts` (no DB).
+  node-integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        # Major-pinned tag: digest pinning for third-party images is a
+        # follow-up (see header). Health-gated so migrate runs on a live DB.
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: kestrel_control
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    defaults:
+      run:
+        working-directory: services/control-plane
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/kestrel_control
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci
+      - run: npm run migrate
+      - run: npm run test:integration

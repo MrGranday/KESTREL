@@ -21,9 +21,11 @@ typecheck:
 test-unit:
 	cargo test --workspace
 
+# Runs the control-plane schema integration test against a real Postgres:
+# set DATABASE_URL to a DSN first (CI uses a postgres:16 service; local runs
+# need a reachable PostgreSQL 16+). Without DATABASE_URL the suites skip.
 test-integration:
-	@echo "NOT IMPLEMENTED: needs ephemeral Postgres (Testcontainers-style). See TESTING.md §1."
-	@exit 1
+	if exist services\\control-plane\\package.json (cd services\\control-plane && npm run migrate && npm run test:integration) else (echo "control-plane: no package.json yet (PLANNED)")
 
 test-isolation:
 	@echo "NOT IMPLEMENTED: tests/isolation suite (SEC-TEN-05). Must be zero-failure gate before Tier S launch."

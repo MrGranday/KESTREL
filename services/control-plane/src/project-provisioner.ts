@@ -20,7 +20,7 @@
 
 import { InputError } from "./errors.ts";
 import { IdempotencyStore } from "./idempotency.ts";
-import { ControlStore } from "./store.ts";
+import type { ControlStore } from "./store.ts";
 import type { StoredProject } from "./store.ts";
 
 export interface ProvisionResult {
@@ -53,7 +53,12 @@ export class ProjectProvisioner {
    * validated by the store. Throws {@link InputError} on conflict, in-flight,
    * or invalid input — never a partial success.
    */
-  provision(input: unknown, key: unknown, requestHash: unknown, now: unknown): ProvisionResult {
+  async provision(
+    input: unknown,
+    key: unknown,
+    requestHash: unknown,
+    now: unknown,
+  ): Promise<ProvisionResult> {
     if (!isRecord(input) || typeof input.orgId !== "string") {
       throw fail();
     }
@@ -63,7 +68,7 @@ export class ProjectProvisioner {
       throw fail();
     }
     if (outcome.kind === "replay") {
-      const project = this.store.getProjectByRef(outcome.response);
+      const project = await this.store.getProjectByRef(outcome.response);
       if (project === undefined) {
         throw fail();
       }
@@ -71,7 +76,7 @@ export class ProjectProvisioner {
     }
     let project: StoredProject;
     try {
-      project = this.store.createProject(input, now);
+      project = await this.store.createProject(input, now);
     } catch (error) {
       this.idempotency.abort(scope, key, now);
       throw error;

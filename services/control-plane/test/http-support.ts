@@ -1,7 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../src/app.ts";
 import { IdempotencyStore } from "../src/idempotency.ts";
-import { ControlStore } from "../src/store.ts";
+import { InMemoryControlStore } from "../src/store.ts";
+import type { ControlStore } from "../src/store.ts";
 
 export interface Harness {
   readonly app: FastifyInstance;
@@ -14,7 +15,7 @@ export interface Harness {
 export function makeApp(start = 1_700_000_000_000): Harness {
   let n = 0;
   let r = 0;
-  const store = new ControlStore({
+  const store = new InMemoryControlStore({
     newId: () => `id_${(n += 1)}`,
     newRef: () => `ref${String((r += 1)).padStart(17, "0")}`,
   });

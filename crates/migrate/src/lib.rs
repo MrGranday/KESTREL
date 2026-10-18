@@ -12,6 +12,8 @@
 //!
 //! [`diff_applied`] compares a manifest against the ordered versions a target
 //! has applied and reports drift (FR-DX-004: pending / unknown / out-of-order).
+//! [`assess_manifest_risk`] runs [`assess_risk`] over a whole manifest and
+//! returns a [`RiskReport`] in apply order (risk report v1, FR-DB-010).
 //!
 //! Deferred (same task, later slices): SHA-256 checksums + manifest file
 //! (needs a hash dependency via ADR + 14-day rule — invented none here),
@@ -59,6 +61,8 @@ pub enum ManifestError {
     TooMany,
     /// Statement exceeds [`MAX_SQL_BYTES`].
     TooLarge,
+    /// A manifest version had no statement text to scan (fail closed).
+    MissingSql,
 }
 
 /// Risk level for one matched shape. `Danger` blocks unattended apply;
@@ -352,6 +356,82 @@ pub fn diff_applied(manifest: &Manifest, applied: &[u32]) -> Result<Drift, Manif
     })
 }
 
+/// Per-migration risk: the file identity plus the shapes [`assess_risk`] matched
+/// in its statement text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileRisk {
+    pub version: u32,
+    pub name: String,
+    pub findings: Vec<RiskFinding>,
+}
+
+/// Manifest-wide risk report v1 (FR-DB-010 review aid). Files are in manifest
+/// (apply) order. A [`RiskLevel::Danger`] entry blocks unattended apply;
+/// [`RiskLevel::Caution`] needs a second pair of eyes. An empty report means
+/// "nothing matched", never "safe to apply" (same honesty rule as
+/// [`assess_risk`] and the policy linter).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RiskReport {
+    pub files: Vec<FileRisk>,
+}
+
+impl RiskReport {
+    /// Highest severity present, if any. `Danger` outranks `Caution`.
+    pub fn highest(&self) -> Option<RiskLevel> {
+        let mut highest: Option<RiskLevel> = None;
+        for file in &self.files {
+            for finding in &file.findings {
+                highest = match (highest, finding.level) {
+                    (Some(RiskLevel::Danger), _) | (_, RiskLevel::Danger) => {
+                        Some(RiskLevel::Danger)
+                    }
+                    _ => Some(RiskLevel::Caution),
+                };
+            }
+        }
+        highest
+    }
+
+    /// True when no file matched a risk shape.
+    pub fn is_clean(&self) -> bool {
+        self.files.iter().all(|file| file.findings.is_empty())
+    }
+
+    /// True when at least one file carries a [`RiskLevel::Danger`] finding.
+    pub fn blocks_unattended(&self) -> bool {
+        self.highest() == Some(RiskLevel::Danger)
+    }
+
+    /// Total findings across all files.
+    pub fn total_findings(&self) -> usize {
+        self.files.iter().map(|file| file.findings.len()).sum()
+    }
+}
+
+/// Assess every migration in a validated [`Manifest`], in apply order, using
+/// `sql_of` to supply each version's statement text. A version with no text —
+/// or oversized text — fails closed (review cannot claim it saw the file). The
+/// report is pure data; the caller renders it (CLI/PR comment).
+pub fn assess_manifest_risk<F>(
+    manifest: &Manifest,
+    mut sql_of: F,
+) -> Result<RiskReport, ManifestError>
+where
+    F: FnMut(u32) -> Option<String>,
+{
+    let mut files: Vec<FileRisk> = Vec::with_capacity(manifest.migrations.len());
+    for migration in &manifest.migrations {
+        let sql = sql_of(migration.version).ok_or(ManifestError::MissingSql)?;
+        let findings = assess_risk(&sql)?;
+        files.push(FileRisk {
+            version: migration.version,
+            name: migration.name.clone(),
+            findings,
+        });
+    }
+    Ok(RiskReport { files })
+}
+
 #[cfg(test)]
 #[allow(non_snake_case)] // TESTING.md §2: test names embed requirement IDs (e.g. `fr_db_003__...`)
 mod tests {
@@ -595,6 +675,84 @@ mod tests {
         assert_eq!(
             diff_applied(&three(), &too_many),
             Err(ManifestError::TooMany)
+        );
+    }
+
+    #[test]
+    fn fr_db_010__manifest_report_is_in_apply_order() {
+        let manifest = three();
+        let sql = |version: u32| match version {
+            1 => Some("CREATE TABLE t (id int);".to_string()),
+            2 => Some("DROP TABLE t;".to_string()),
+            3 => Some("CREATE INDEX idx ON t (id);".to_string()),
+            _ => None,
+        };
+        let report = assess_manifest_risk(&manifest, sql).expect("report");
+        assert_eq!(report.files.len(), 3);
+        assert_eq!(
+            report
+                .files
+                .iter()
+                .map(|file| file.version)
+                .collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+    }
+
+    #[test]
+    fn fr_db_010__report_flags_danger_and_caution() {
+        let manifest = three();
+        let sql = |version: u32| match version {
+            1 => Some("CREATE TABLE t (id int);".to_string()),
+            2 => Some("DROP TABLE t;".to_string()),
+            3 => Some("ALTER TABLE t ADD COLUMN c int;".to_string()),
+            _ => None,
+        };
+        let report = assess_manifest_risk(&manifest, sql).expect("report");
+        assert!(report.blocks_unattended());
+        assert_eq!(report.highest(), Some(RiskLevel::Danger));
+        assert!(!report.is_clean());
+        assert_eq!(report.total_findings(), 2);
+        let caution = report
+            .files
+            .iter()
+            .find(|file| file.version == 3)
+            .expect("file 3");
+        assert!(caution
+            .findings
+            .iter()
+            .all(|finding| finding.level == RiskLevel::Caution));
+    }
+
+    #[test]
+    fn fr_db_010__clean_manifest_is_clean_and_not_blocking() {
+        let manifest = three();
+        let sql = |_version: u32| Some("SELECT 1;".to_string());
+        let report = assess_manifest_risk(&manifest, sql).expect("report");
+        assert!(report.is_clean());
+        assert_eq!(report.highest(), None);
+        assert!(!report.blocks_unattended());
+        assert_eq!(report.total_findings(), 0);
+    }
+
+    #[test]
+    fn fr_db_010__missing_sql_fails_closed() {
+        let manifest = three();
+        let sql = |version: u32| (version != 2).then(|| "SELECT 1;".to_string());
+        assert_eq!(
+            assess_manifest_risk(&manifest, sql),
+            Err(ManifestError::MissingSql)
+        );
+    }
+
+    #[test]
+    fn fr_db_010__oversized_sql_fails_closed() {
+        let manifest = three();
+        let big = "x".repeat(MAX_SQL_BYTES + 1);
+        let sql = move |_version: u32| Some(big.clone());
+        assert_eq!(
+            assess_manifest_risk(&manifest, sql),
+            Err(ManifestError::TooLarge)
         );
     }
 }

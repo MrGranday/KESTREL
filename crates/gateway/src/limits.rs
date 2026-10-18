@@ -9,6 +9,10 @@
 //! table-exhaustion floods; documented limitation — proper eviction arrives
 //! with the metrics work). Buckets are keyed by caller identity string
 //! (peer IP in the loop).
+//!
+//! [`Limiter::decide`] returns a [`Decision`] carrying an allowed flag and,
+//! when denied, a whole-second `retry-after` hint (SRS §13.x: 429 responses
+//! carry `retry-after`; FR-RL-001). [`Limiter::check`] is the boolean shortcut.
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -49,17 +53,60 @@ struct Bucket {
 }
 
 impl Bucket {
-    fn allow(&mut self, now: Instant, cfg: &LimitConfig) -> bool {
-        // saturating: clock adjustments never panic and never grant extra.
+    /// Refill to `now` (saturating: clock adjustments never panic and never
+    /// grant extra). Does not consume.
+    fn refill(&mut self, now: Instant, cfg: &LimitConfig) {
         let elapsed = now.saturating_duration_since(self.last).as_secs_f64();
         // Exact: both operands are <= 1e6, far below 2^53.
         self.tokens = (self.tokens + elapsed * cfg.refill_per_sec as f64).min(cfg.capacity as f64);
         self.last = now;
+    }
+
+    fn allow(&mut self, now: Instant, cfg: &LimitConfig) -> bool {
+        self.refill(now, cfg);
         if self.tokens >= 1.0 {
             self.tokens -= 1.0;
             true
         } else {
             false
+        }
+    }
+
+    /// Whole seconds until the next token. `0` means "unknown / no hint" (only
+    /// returned when the table is full and no bucket exists to refill).
+    /// Callers use this for the `retry-after` header (SRS §13.x: 429 responses
+    /// carry `retry-after` and a machine-readable reason; FR-RL-001).
+    fn retry_after_secs(&self, cfg: &LimitConfig) -> u64 {
+        let deficit = 1.0 - self.tokens;
+        if deficit <= 0.0 {
+            return 0;
+        }
+        let secs = (deficit / cfg.refill_per_sec as f64).ceil();
+        if secs.is_finite() && secs >= 1.0 {
+            secs as u64
+        } else {
+            1
+        }
+    }
+}
+
+/// Limiter outcome: whether the request is allowed and, when denied, how long
+/// the caller should wait before retrying (whole seconds; `0` = no hint).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Decision {
+    pub allowed: bool,
+    pub retry_after_secs: u64,
+}
+
+impl Decision {
+    const ALLOWED: Self = Self {
+        allowed: true,
+        retry_after_secs: 0,
+    };
+    fn denied(retry_after_secs: u64) -> Self {
+        Self {
+            allowed: false,
+            retry_after_secs,
         }
     }
 }
@@ -81,19 +128,35 @@ impl Limiter {
 
     /// Check-and-consume one token for `key` at `now`. `false` means deny.
     pub fn check(&mut self, key: &str, now: Instant) -> bool {
+        self.decide(key, now).allowed
+    }
+
+    /// Like [`check`](Self::check) but also returns the `retry-after` hint in
+    /// whole seconds when denied (0 when allowed, or when the table is full and
+    /// no time-to-refill can be computed).
+    pub fn decide(&mut self, key: &str, now: Instant) -> Decision {
         if let Some(bucket) = self.buckets.get_mut(key) {
-            return bucket.allow(now, &self.cfg);
+            return if bucket.allow(now, &self.cfg) {
+                Decision::ALLOWED
+            } else {
+                Decision::denied(bucket.retry_after_secs(&self.cfg))
+            };
         }
         if self.buckets.len() >= MAX_BUCKETS {
-            return false;
+            // Deny-by-default (fail closed); no bucket to refill, so no hint.
+            return Decision::denied(0);
         }
         let mut bucket = Bucket {
             tokens: self.cfg.capacity as f64,
             last: now,
         };
-        let allowed = bucket.allow(now, &self.cfg);
+        let decision = if bucket.allow(now, &self.cfg) {
+            Decision::ALLOWED
+        } else {
+            Decision::denied(bucket.retry_after_secs(&self.cfg))
+        };
         self.buckets.insert(key.to_string(), bucket);
-        allowed
+        decision
     }
 }
 
@@ -160,5 +223,43 @@ mod tests {
         assert!(!limiter.check("one-too-many", start));
         // Existing identities keep working at a full table (refill path).
         assert!(limiter.check("k0", start + Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn fr_rl_001__denied_decision_reports_retry_after() {
+        let mut limiter = Limiter::new(LimitConfig::new(1, 1).expect("cfg"));
+        let start = Instant::now();
+        assert_eq!(limiter.decide("ip", start), Decision::ALLOWED);
+        let denied = limiter.decide("ip", start);
+        assert!(!denied.allowed);
+        assert_eq!(denied.retry_after_secs, 1);
+        // Refill after one second -> allowed again, no hint.
+        assert_eq!(
+            limiter.decide("ip", start + Duration::from_secs(1)),
+            Decision::ALLOWED
+        );
+    }
+
+    #[test]
+    fn fr_rl_001__retry_after_rounds_up_sub_second_deficit() {
+        // Faster refill still rounds the wait up to a whole second.
+        let mut limiter = Limiter::new(LimitConfig::new(1, 4).expect("cfg"));
+        let start = Instant::now();
+        assert!(limiter.decide("ip", start).allowed);
+        let denied = limiter.decide("ip", start);
+        assert!(!denied.allowed);
+        assert_eq!(denied.retry_after_secs, 1);
+    }
+
+    #[test]
+    fn fr_rl_001__full_table_denies_without_hint() {
+        let mut limiter = Limiter::new(cfg());
+        let start = Instant::now();
+        for i in 0..MAX_BUCKETS {
+            assert!(limiter.decide(&format!("k{i}"), start).allowed, "key {i}");
+        }
+        let denied = limiter.decide("one-too-many", start);
+        assert!(!denied.allowed);
+        assert_eq!(denied.retry_after_secs, 0);
     }
 }

@@ -12,6 +12,7 @@
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { Pool } from "pg";
+import { TierSWarmDatabasePool } from "../src/project-database-pool.ts";
 import {
   PgProjectDatabaseAdmin,
   ProjectDatabaseProvisioning,
@@ -28,6 +29,8 @@ const connectionString = dsn ?? "";
 const REF_A = "aaaaaaaaaaaaaaaaaaaa";
 const REF_B = "bbbbbbbbbbbbbbbbbbbb";
 const REF_C = "cccccccccccccccccccc";
+const REF_D = "dddddddddddddddddddd";
+const CLEANUP_REFS = [REF_A, REF_B, REF_C, REF_D];
 
 async function rows<T extends object>(conn: ProjectDatabaseConnection, sql: string): Promise<T[]> {
   const result = (await conn.query(sql)) as { rows: T[] };
@@ -46,13 +49,13 @@ await integration("project database provisioning (integration, P1-E02-T02)", asy
       connect,
       template: await readProjectTemplate(),
     });
-    for (const ref of [REF_A, REF_B, REF_C]) {
+    for (const ref of CLEANUP_REFS) {
       await provisioner.destroy(ref).catch(() => undefined);
     }
   });
 
   after(async () => {
-    for (const ref of [REF_A, REF_B, REF_C]) {
+    for (const ref of CLEANUP_REFS) {
       await provisioner.destroy(ref).catch(() => undefined);
     }
     await pool.end();
@@ -140,5 +143,56 @@ await integration("project database provisioning (integration, P1-E02-T02)", asy
     assert.equal(await admin.exists(projectDatabaseName(REF_C)), true);
     await provisioner.destroy(REF_C);
     assert.equal(await admin.exists(projectDatabaseName(REF_C)), false);
+  });
+
+  await it("srs_fr_pl_009__warm_pool_hands_out_ready_databases", async () => {
+    const warmPool = new TierSWarmDatabasePool({ provisioner, capacity: 2 });
+    try {
+      await warmPool.warm();
+      assert.equal(warmPool.ready(), 2);
+
+      const first = await warmPool.acquire();
+      const second = await warmPool.acquire();
+      assert.equal(first.warm, true);
+      assert.equal(second.warm, true);
+      assert.notEqual(first.ref, second.ref);
+      assert.equal(await admin.exists(projectDatabaseName(first.ref)), true);
+      assert.equal(await admin.exists(projectDatabaseName(second.ref)), true);
+
+      // Claimed databases belong to their projects and survive pool.close();
+      // only unclaimed reservations are destroyed.
+      await warmPool.close();
+      assert.equal(await admin.exists(projectDatabaseName(first.ref)), true);
+      assert.equal(await admin.exists(projectDatabaseName(second.ref)), true);
+
+      await provisioner.destroy(first.ref);
+      await provisioner.destroy(second.ref);
+    } finally {
+      await warmPool.close();
+    }
+  });
+
+  await it("srs_fr_pl_009__provisioning_latency_is_within_the_tier_s_target", async (t) => {
+    // Cold: create a brand-new database and apply the secure defaults.
+    const coldStart = Date.now();
+    await provisioner.provision(REF_D);
+    const coldMs = Date.now() - coldStart;
+
+    // Warm: hand out an already-provisioned database from the reserve.
+    const warmPool = new TierSWarmDatabasePool({ provisioner, capacity: 1 });
+    try {
+      await warmPool.warm();
+      const acquireStart = Date.now();
+      const lease = await warmPool.acquire();
+      const warmMs = Date.now() - acquireStart;
+
+      t.diagnostic(`tier S provisioning: cold=${coldMs}ms warm-acquire=${warmMs}ms`);
+
+      // FR-PL-009: Tier S creation target is p95 <= 60 s (here a single sample).
+      assert.ok(coldMs < 60_000, `cold provisioning ${coldMs}ms exceeds the 60 s Tier S target`);
+      await provisioner.destroy(lease.ref);
+    } finally {
+      await warmPool.close();
+    }
   });
 });

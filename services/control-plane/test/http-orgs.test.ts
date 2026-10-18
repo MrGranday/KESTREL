@@ -19,7 +19,7 @@ await describe("HTTP /v1/orgs (FR-PL-001, SRS 11.2/11.4)", async () => {
     const { app } = makeApp();
     const res = await postOrg(app, { name: "acme", plan: "pro" }, "k1");
     assert.equal(res.statusCode, 201);
-    assert.equal((res.json<{ plan: string }>()).plan, "pro");
+    assert.equal(res.json<{ plan: string }>().plan, "pro");
   });
 
   await it("srs_11_4__write_without_idempotency_key_is_400", async () => {
@@ -53,7 +53,7 @@ await describe("HTTP /v1/orgs (FR-PL-001, SRS 11.2/11.4)", async () => {
     await postOrg(app, { name: "acme" }, "k1");
     const res = await postOrg(app, { name: "other" }, "k1");
     assert.equal(res.statusCode, 409);
-    assert.equal((res.json<{ error: { code: string } }>()).error.code, "control.conflict");
+    assert.equal(res.json<{ error: { code: string } }>().error.code, "control.conflict");
   });
 
   await it("fr_pl_002__get_org_by_id_and_unknown_404", async () => {
@@ -61,7 +61,7 @@ await describe("HTTP /v1/orgs (FR-PL-001, SRS 11.2/11.4)", async () => {
     const id = await makeOrg(app);
     const found = await app.inject({ method: "GET", url: `/v1/orgs/${id}` });
     assert.equal(found.statusCode, 200);
-    assert.equal((found.json<{ id: string }>()).id, id);
+    assert.equal(found.json<{ id: string }>().id, id);
     const missing = await app.inject({ method: "GET", url: "/v1/orgs/nope" });
     assert.equal(missing.statusCode, 404);
   });

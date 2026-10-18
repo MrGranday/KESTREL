@@ -46,20 +46,20 @@ await describe("HTTP project keys (FR-API-011/013, SRS 11.2)", async () => {
     const second = await postKey(app, ref, { kind: "publishable", name: "browser" }, "k1");
     assert.equal(second.statusCode, 201);
     assert.equal(second.headers["idempotency-replay"], "true");
-    assert.equal((second.json<KeyJson>()).id, (first.json<KeyJson>()).id);
+    assert.equal(second.json<KeyJson>().id, first.json<KeyJson>().id);
   });
 
   await it("fr_api_013__list_and_get_keys", async () => {
     const { app } = makeApp();
     const ref = await project(app);
     const created = await postKey(app, ref, { kind: "secret", name: "server" }, "k1");
-    const id = (created.json<KeyJson>()).id;
+    const id = created.json<KeyJson>().id;
     const listed = await app.inject({ method: "GET", url: `/v1/projects/${ref}/keys` });
     assert.equal(listed.statusCode, 200);
-    assert.equal((listed.json<{ items: KeyJson[] }>()).items.length, 1);
+    assert.equal(listed.json<{ items: KeyJson[] }>().items.length, 1);
     const got = await app.inject({ method: "GET", url: `/v1/keys/${id}` });
     assert.equal(got.statusCode, 200);
-    assert.equal((got.json<KeyJson>()).id, id);
+    assert.equal(got.json<KeyJson>().id, id);
     const missing = await app.inject({ method: "GET", url: "/v1/keys/nope" });
     assert.equal(missing.statusCode, 404);
   });
@@ -67,8 +67,7 @@ await describe("HTTP project keys (FR-API-011/013, SRS 11.2)", async () => {
   await it("fr_api_011__rotate_sets_grace_then_double_rotation_is_409", async () => {
     const { app, clock } = makeApp();
     const ref = await project(app);
-    const id = ((await postKey(app, ref, { kind: "secret", name: "s" }, "k1")).json<KeyJson>())
-      .id;
+    const id = (await postKey(app, ref, { kind: "secret", name: "s" }, "k1")).json<KeyJson>().id;
     const rotated = await app.inject({
       method: "POST",
       url: `/v1/keys/${id}/rotate`,
@@ -89,29 +88,27 @@ await describe("HTTP project keys (FR-API-011/013, SRS 11.2)", async () => {
   await it("fr_api_011__revoke_is_idempotent_200", async () => {
     const { app } = makeApp();
     const ref = await project(app);
-    const id = ((await postKey(app, ref, { kind: "secret", name: "s" }, "k1")).json<KeyJson>())
-      .id;
+    const id = (await postKey(app, ref, { kind: "secret", name: "s" }, "k1")).json<KeyJson>().id;
     const first = await app.inject({
       method: "POST",
       url: `/v1/keys/${id}/revoke`,
       payload: { actor: "op_1" },
     });
     assert.equal(first.statusCode, 200);
-    assert.equal((first.json<KeyJson>()).status, "revoked");
+    assert.equal(first.json<KeyJson>().status, "revoked");
     const second = await app.inject({
       method: "POST",
       url: `/v1/keys/${id}/revoke`,
       payload: { actor: "op_1" },
     });
     assert.equal(second.statusCode, 200);
-    assert.equal((second.json<KeyJson>()).status, "revoked");
+    assert.equal(second.json<KeyJson>().status, "revoked");
   });
 
   await it("sec_code_01__bad_grace_ms_is_400", async () => {
     const { app } = makeApp();
     const ref = await project(app);
-    const id = ((await postKey(app, ref, { kind: "secret", name: "s" }, "k1")).json<KeyJson>())
-      .id;
+    const id = (await postKey(app, ref, { kind: "secret", name: "s" }, "k1")).json<KeyJson>().id;
     const res = await app.inject({
       method: "POST",
       url: `/v1/keys/${id}/rotate`,

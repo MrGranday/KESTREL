@@ -45,7 +45,7 @@ export async function makeOrg(app: FastifyInstance, name = "acme", key = "org-1"
   if (res.statusCode !== 201) {
     throw new Error(`org create failed: ${res.statusCode} ${res.body}`);
   }
-  return (res.json<{ id: string }>()).id;
+  return res.json<{ id: string }>().id;
 }
 
 interface ProjectBody {

@@ -56,7 +56,7 @@ await describe("HTTP /v1/projects (FR-PL-001..008, SRS 11.2)", async () => {
     const second = await postProject(app, { org_id: orgId, name: "shop", tier: "S" }, "p1");
     assert.equal(second.statusCode, 201);
     assert.equal(second.headers["idempotency-replay"], "true");
-    assert.equal((second.json<ProjectJson>()).ref, (first.json<ProjectJson>()).ref);
+    assert.equal(second.json<ProjectJson>().ref, first.json<ProjectJson>().ref);
   });
 
   await it("fr_pl_002__get_project_by_ref_and_unknown_404", async () => {
@@ -65,7 +65,7 @@ await describe("HTTP /v1/projects (FR-PL-001..008, SRS 11.2)", async () => {
     const { ref } = await makeProject(app, orgId);
     const found = await app.inject({ method: "GET", url: `/v1/projects/${ref}` });
     assert.equal(found.statusCode, 200);
-    assert.equal((found.json<ProjectJson>()).ref, ref);
+    assert.equal(found.json<ProjectJson>().ref, ref);
     const missing = await app.inject({ method: "GET", url: "/v1/projects/abcdefghij1234567890" });
     assert.equal(missing.statusCode, 404);
   });

@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Kestrel Control Plane API",
-    "version": "0.1.0",
-    "description": "Organisations, projects, keys, billing, audit. P1-E02-T01 partial: contract-first scaffold; persistence-backed routes arrive with the control database."
+    "version": "0.2.0",
+    "description": "Organisations, projects, keys, audit. Implemented over an in-memory store stand-in (P1-E02-T01/T03 partial); persistence arrives with the control database and auth with the ADR-012 IdP. Response bodies mirror the SRS 11.2 column names and are provisional."
   },
   "paths": {
     "/health": {
@@ -44,83 +44,455 @@
     "/v1/orgs": {
       "post": {
         "operationId": "createOrg",
-        "summary": "Create an organisation (auth arrives with ADR-012 IdP; persistence arrives with the control database).",
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": { "type": "string", "minLength": 1, "maxLength": 128 }
-          }
-        ],
+        "summary": "Create an organisation (idempotent).",
+        "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
         "requestBody": {
           "required": true,
           "content": {
-            "application/json": {
-              "schema": { "$ref": "#/components/schemas/OrgCreate" }
-            }
+            "application/json": { "schema": { "$ref": "#/components/schemas/OrgCreate" } }
           }
         },
         "responses": {
+          "201": {
+            "description": "Created (or replayed).",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Org" } } }
+          },
           "400": { "$ref": "#/components/responses/BadRequest" },
-          "404": { "$ref": "#/components/responses/NotFound" },
-          "501": { "$ref": "#/components/responses/NotImplemented" }
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      },
+      "get": {
+        "operationId": "listOrgs",
+        "summary": "List organisations, keyset-paginated.",
+        "parameters": [
+          { "$ref": "#/components/parameters/PageSize" },
+          { "$ref": "#/components/parameters/Cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of organisations.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/OrgList" } }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" }
+        }
+      }
+    },
+    "/v1/orgs/{id}": {
+      "get": {
+        "operationId": "getOrg",
+        "summary": "Get one organisation by id.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": {
+            "description": "The organisation.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Org" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/v1/projects": {
+      "post": {
+        "operationId": "createProject",
+        "summary": "Create a project under an org (idempotent).",
+        "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/ProjectCreate" } }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created (or replayed).",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Project" } }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      },
+      "get": {
+        "operationId": "listProjects",
+        "summary": "List one organisation's projects, keyset-paginated.",
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "string", "minLength": 1, "maxLength": 128 }
+          },
+          { "$ref": "#/components/parameters/PageSize" },
+          { "$ref": "#/components/parameters/Cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of projects.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ProjectList" } }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" }
         }
       }
     },
     "/v1/projects/{ref}": {
       "get": {
         "operationId": "getProject",
-        "summary": "Get one project by public ref (persistence arrives with the control database).",
-        "parameters": [
-          {
-            "name": "ref",
-            "in": "path",
-            "required": true,
-            "schema": { "type": "string", "pattern": "^[a-z0-9]{20}$" }
-          }
-        ],
+        "summary": "Get one project by public ref.",
+        "parameters": [{ "$ref": "#/components/parameters/Ref" }],
         "responses": {
+          "200": {
+            "description": "The project.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Project" } }
+            }
+          },
           "400": { "$ref": "#/components/responses/BadRequest" },
-          "404": { "$ref": "#/components/responses/NotFound" },
-          "501": { "$ref": "#/components/responses/NotImplemented" }
+          "404": { "$ref": "#/components/responses/NotFound" }
         }
       }
     },
-    "/v1/orgs": {
-      "get": {
-        "operationId": "listOrgs",
-        "summary": "List organisations, keyset-paginated (persistence arrives with the control database).",
-        "parameters": [
-          {
-            "name": "page_size",
-            "in": "query",
-            "required": false,
-            "schema": { "type": "string", "maxLength": 16 }
-          },
-          {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
-            "schema": { "type": "string", "maxLength": 4096 }
+    "/v1/projects/{ref}/transition": {
+      "post": {
+        "operationId": "transitionProject",
+        "summary": "Apply a lifecycle transition (same-state is an idempotent no-op).",
+        "parameters": [{ "$ref": "#/components/parameters/Ref" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/TransitionRequest" } }
           }
-        ],
+        },
         "responses": {
+          "200": {
+            "description": "The transitioned project.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/TransitionResult" } }
+            }
+          },
           "400": { "$ref": "#/components/responses/BadRequest" },
           "404": { "$ref": "#/components/responses/NotFound" },
-          "501": { "$ref": "#/components/responses/NotImplemented" }
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      }
+    },
+    "/v1/projects/{ref}/keys": {
+      "post": {
+        "operationId": "createKey",
+        "summary": "Create an API key's metadata (idempotent; no key material).",
+        "parameters": [
+          { "$ref": "#/components/parameters/Ref" },
+          { "$ref": "#/components/parameters/IdempotencyKey" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/KeyCreate" } }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created (or replayed).",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Key" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      },
+      "get": {
+        "operationId": "listKeys",
+        "summary": "List one project's keys, keyset-paginated.",
+        "parameters": [
+          { "$ref": "#/components/parameters/Ref" },
+          { "$ref": "#/components/parameters/PageSize" },
+          { "$ref": "#/components/parameters/Cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of keys.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/KeyList" } }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/v1/keys/{id}": {
+      "get": {
+        "operationId": "getKey",
+        "summary": "Get one API key's metadata by id.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": {
+            "description": "The key.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Key" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/v1/keys/{id}/rotate": {
+      "post": {
+        "operationId": "rotateKey",
+        "summary": "Start rotation (active -> retiring with a grace window).",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/RotateRequest" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The retiring key.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Key" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      }
+    },
+    "/v1/keys/{id}/revoke": {
+      "post": {
+        "operationId": "revokeKey",
+        "summary": "Revoke a key (idempotent).",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/RevokeRequest" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The revoked key.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Key" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/v1/audit": {
+      "get": {
+        "operationId": "listAudit",
+        "summary": "List audit events, bounded page (oldest first).",
+        "parameters": [
+          { "$ref": "#/components/parameters/PageSize" },
+          { "$ref": "#/components/parameters/Cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of audit entries.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/AuditList" } }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" }
         }
       }
     }
   },
   "components": {
+    "parameters": {
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "schema": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "PageSize": {
+        "name": "page_size",
+        "in": "query",
+        "required": false,
+        "schema": { "type": "string", "maxLength": 16 }
+      },
+      "Cursor": {
+        "name": "cursor",
+        "in": "query",
+        "required": false,
+        "schema": { "type": "string", "maxLength": 4096 }
+      },
+      "Id": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "Ref": {
+        "name": "ref",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "string", "pattern": "^[a-z0-9]{20}$" }
+      }
+    },
     "schemas": {
       "OrgCreate": {
         "type": "object",
         "required": ["name"],
         "additionalProperties": false,
         "properties": {
-          "name": { "type": "string", "minLength": 1, "maxLength": 128 }
+          "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "plan": { "type": "string", "minLength": 1, "maxLength": 32 }
+        }
+      },
+      "Org": {
+        "type": "object",
+        "required": ["id", "name", "plan", "created_at"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "plan": { "type": "string" },
+          "created_at": { "type": "integer" }
+        }
+      },
+      "OrgList": { "$ref": "#/components/schemas/PageEnvelope" },
+      "ProjectCreate": {
+        "type": "object",
+        "required": ["org_id", "name", "tier"],
+        "additionalProperties": false,
+        "properties": {
+          "org_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "tier": { "type": "string", "enum": ["S", "D", "E"] },
+          "region": { "type": "string", "minLength": 1, "maxLength": 32 },
+          "ref": { "type": "string", "pattern": "^[a-z0-9]{20}$" }
+        }
+      },
+      "Project": {
+        "type": "object",
+        "required": [
+          "id",
+          "org_id",
+          "ref",
+          "name",
+          "region",
+          "tier",
+          "lifecycle",
+          "generation",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": { "type": "string" },
+          "org_id": { "type": "string" },
+          "ref": { "type": "string", "pattern": "^[a-z0-9]{20}$" },
+          "name": { "type": "string" },
+          "region": { "type": "string" },
+          "tier": { "type": "string", "enum": ["S", "D", "E"] },
+          "lifecycle": {
+            "type": "string",
+            "enum": ["provisioning", "active", "suspended", "deleting", "deleted", "failed"]
+          },
+          "generation": { "type": "integer" },
+          "created_at": { "type": "integer" },
+          "updated_at": { "type": "integer" }
+        }
+      },
+      "ProjectList": { "$ref": "#/components/schemas/PageEnvelope" },
+      "TransitionRequest": {
+        "type": "object",
+        "required": ["to", "actor"],
+        "additionalProperties": false,
+        "properties": {
+          "to": {
+            "type": "string",
+            "enum": ["provisioning", "active", "suspended", "deleting", "deleted", "failed"]
+          },
+          "actor": { "type": "string", "minLength": 1, "maxLength": 128 }
+        }
+      },
+      "TransitionResult": {
+        "type": "object",
+        "required": ["project", "changed"],
+        "properties": {
+          "project": { "$ref": "#/components/schemas/Project" },
+          "changed": { "type": "boolean" }
+        }
+      },
+      "KeyCreate": {
+        "type": "object",
+        "required": ["kind", "name"],
+        "additionalProperties": false,
+        "properties": {
+          "kind": { "type": "string", "enum": ["publishable", "secret"] },
+          "name": { "type": "string", "minLength": 1, "maxLength": 64 }
+        }
+      },
+      "Key": {
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "kind",
+          "name",
+          "status",
+          "created_at",
+          "grace_until",
+          "last_used_at"
+        ],
+        "properties": {
+          "id": { "type": "string" },
+          "project_id": { "type": "string" },
+          "kind": { "type": "string", "enum": ["publishable", "secret"] },
+          "name": { "type": "string" },
+          "status": { "type": "string", "enum": ["active", "retiring", "revoked"] },
+          "created_at": { "type": "integer" },
+          "grace_until": { "type": "integer", "nullable": true },
+          "last_used_at": { "type": "integer", "nullable": true }
+        }
+      },
+      "KeyList": { "$ref": "#/components/schemas/PageEnvelope" },
+      "RotateRequest": {
+        "type": "object",
+        "required": ["actor", "grace_ms"],
+        "additionalProperties": false,
+        "properties": {
+          "actor": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "grace_ms": { "type": "integer", "minimum": 1, "maximum": 2592000000 }
+        }
+      },
+      "RevokeRequest": {
+        "type": "object",
+        "required": ["actor"],
+        "additionalProperties": false,
+        "properties": { "actor": { "type": "string", "minLength": 1, "maxLength": 128 } }
+      },
+      "AuditEntry": {
+        "type": "object",
+        "required": ["actor", "action", "target", "at"],
+        "properties": {
+          "actor": { "type": "string" },
+          "action": { "type": "string" },
+          "target": { "type": "string" },
+          "at": { "type": "integer" },
+          "from": {
+            "type": "string",
+            "enum": ["provisioning", "active", "suspended", "deleting", "deleted", "failed"]
+          },
+          "to": {
+            "type": "string",
+            "enum": ["provisioning", "active", "suspended", "deleting", "deleted", "failed"]
+          }
+        }
+      },
+      "AuditList": { "$ref": "#/components/schemas/PageEnvelope" },
+      "PageEnvelope": {
+        "type": "object",
+        "required": ["items", "next_cursor"],
+        "properties": {
+          "items": { "type": "array", "items": { "type": "object" } },
+          "next_cursor": { "type": "string", "nullable": true }
         }
       },
       "Error": {
@@ -143,21 +515,19 @@
     "responses": {
       "BadRequest": {
         "description": "Validation failure.",
-        "content": {
-          "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
-        }
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "NotFound": {
-        "description": "Unknown route.",
-        "content": {
-          "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
-        }
+        "description": "Unknown row or route.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Conflict": {
+        "description": "Idempotency conflict, in-flight key, or illegal transition.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "NotImplemented": {
-        "description": "Valid request; persistence not built yet.",
-        "content": {
-          "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
-        }
+        "description": "Valid request; not built yet.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       }
     }
   }

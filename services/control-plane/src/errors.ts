@@ -12,7 +12,11 @@ export const REQUEST_ID_HEADER = "x-request-id";
 export const IDEMPOTENCY_KEY_HEADER = "idempotency-key";
 
 export type ControlErrorCode =
-  "control.bad_request" | "control.not_found" | "control.not_implemented" | "internal.error";
+  | "control.bad_request"
+  | "control.not_found"
+  | "control.conflict"
+  | "control.not_implemented"
+  | "internal.error";
 
 export interface ControlError {
   readonly code: ControlErrorCode;

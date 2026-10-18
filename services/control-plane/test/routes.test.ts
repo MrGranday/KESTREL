@@ -14,11 +14,11 @@ function errorCodeOf(body: unknown): string {
 }
 
 await describe("control-plane read routes (FR-PL-002/004)", async () => {
-  await it("fr_pl_004__valid_project_ref_reaches_stub_501", async () => {
+  await it("fr_pl_004__unknown_project_ref_is_404", async () => {
     const app = buildApp();
     const res = await app.inject({ method: "GET", url: "/v1/projects/abcdefghij1234567890" });
-    assert.equal(res.statusCode, 501);
-    assert.equal(errorCodeOf(res.json()), "control.not_implemented");
+    assert.equal(res.statusCode, 404);
+    assert.equal(errorCodeOf(res.json()), "control.not_found");
     assert.ok(String(res.headers[REQUEST_ID_HEADER]).length > 0);
   });
 
@@ -38,13 +38,19 @@ await describe("control-plane read routes (FR-PL-002/004)", async () => {
     }
   });
 
-  await it("fr_pl_002__org_listing_valid_queries_reach_stub_501", async () => {
+  await it("fr_pl_002__org_listing_valid_queries_return_empty_page", async () => {
     const app = buildApp();
-    const cursor = encodeCursor(["2026-10-13T00:00:00Z", 7]);
+    const cursor = encodeCursor(["2026-10-13T00:00:00Z"]);
     for (const url of ["/v1/orgs", "/v1/orgs?page_size=10", `/v1/orgs?cursor=${cursor}`]) {
       const res = await app.inject({ method: "GET", url });
-      assert.equal(res.statusCode, 501, url);
-      assert.equal(errorCodeOf(res.json()), "control.not_implemented");
+      // The cursor names no current row, which fails closed as a 400 when a
+      // cursor is present; a bare list is an empty 200 page.
+      if (url.includes("cursor=")) {
+        assert.equal(res.statusCode, 400, url);
+      } else {
+        assert.equal(res.statusCode, 200, url);
+        assert.deepEqual(res.json(), { items: [], next_cursor: null });
+      }
     }
   });
 

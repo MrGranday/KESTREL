@@ -64,12 +64,13 @@ await describe("control-plane org validation (FR-PL-002, SEC-CODE-01)", async ()
     assert.equal(errorOf(res.body).code, "control.bad_request");
   });
 
-  await it("fr_pl_002__valid_org_reaches_stub_boundary_501", async () => {
+  await it("fr_pl_001__valid_org_is_created", async () => {
     const res = await postOrg({ name: "acme" }, KEY);
-    assert.equal(res.status, 501);
-    const err = errorOf(res.body);
-    assert.equal(err.code, "control.not_implemented");
-    assert.equal(res.headers[REQUEST_ID_HEADER], err.requestId);
+    assert.equal(res.status, 201);
+    const body = res.body as { id?: unknown; name?: unknown };
+    assert.equal(typeof body.id, "string");
+    assert.equal(body.name, "acme");
+    assert.ok((res.headers[REQUEST_ID_HEADER] ?? "").toString().length > 0);
   });
 
   await it("sec_code_08__errors_structured_without_internals", async () => {

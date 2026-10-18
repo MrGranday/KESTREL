@@ -1,10 +1,10 @@
 /**
  * Control-plane HTTP over PgControlStore (needs a real Postgres).
  *
- * Wires the Fastify app to the Postgres repository and exercises the routes
- * end-to-end, proving the async store contract is honoured through the HTTP
- * layer (idempotent writes, transitions, keys, audit). Skipped without
- * DATABASE_URL (local dev and the Windows CI job).
+ * Wires the Fastify app to the Postgres repository and durable idempotency
+ * store and exercises the routes end-to-end, proving the async store contract
+ * is honoured through the HTTP layer (idempotent writes, transitions, keys,
+ * audit). Skipped without DATABASE_URL (local dev and the Windows CI job).
  */
 
 import { after, before, beforeEach, describe, it } from "node:test";
@@ -12,7 +12,6 @@ import assert from "node:assert/strict";
 import type { FastifyInstance } from "fastify";
 import { Pool } from "pg";
 import { buildApp } from "../src/app.ts";
-import { InMemoryIdempotencyStore } from "../src/idempotency.ts";
 import { runMigrations } from "../src/migrations.ts";
 import { PgIdempotencyStore } from "../src/pg-idempotency.ts";
 import { PgControlStore } from "../src/pg-store.ts";
@@ -37,7 +36,7 @@ await integration("control-plane HTTP over Postgres (integration)", async () => 
       newId: () => `00000000-0000-4000-8000-${String((n += 1)).padStart(12, "0")}`,
       newRef: () => `hx${String((r += 1)).padStart(18, "0")}`,
     });
-    app = buildApp({ store, idempotency: new InMemoryIdempotencyStore(), now: () => NOW });
+    app = buildApp({ store, idempotency: new PgIdempotencyStore({ pool }), now: () => NOW });
     await app.ready();
   });
 

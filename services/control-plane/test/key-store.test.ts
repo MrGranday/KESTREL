@@ -151,6 +151,36 @@ await describe("control-plane key metadata registry (FR-API-011, FR-PL-004)", as
     await assert.rejects(s.getKey(""), InputError);
   });
 
+  await it("fr_api_013__key_hash_round_trips_and_duplicates_fail_closed", async () => {
+    const { s, project } = await store();
+    const hash = "a".repeat(64);
+    const key = await s.createKey(
+      { projectId: project.id, kind: "secret", name: "server", keyHash: hash },
+      NOW + 2,
+    );
+    assert.equal((await s.getKeyByHash(hash))?.id, key.id);
+    assert.equal(await s.getKeyByHash("b".repeat(64)), undefined);
+    // A second key cannot reuse the same hash.
+    await assert.rejects(
+      s.createKey({ projectId: project.id, kind: "secret", name: "dup", keyHash: hash }, NOW + 3),
+      InputError,
+    );
+    // A metadata-only key (no hash) is never reachable by hash lookup.
+    const bare = await s.createKey(
+      { projectId: project.id, kind: "secret", name: "bare" },
+      NOW + 4,
+    );
+    assert.equal(await s.getKey(bare.id), bare);
+    for (const bad of ["", "xyz", "A".repeat(64), "a".repeat(63), 42, null]) {
+      await assert.rejects(s.getKeyByHash(bad), InputError, JSON.stringify(bad));
+      await assert.rejects(
+        s.createKey({ projectId: project.id, kind: "secret", name: "k", keyHash: bad }, NOW + 5),
+        InputError,
+        JSON.stringify(bad),
+      );
+    }
+  });
+
   await it("sec_code_07__key_capacity_fails_closed", async () => {
     let n = 0;
     let r = 0;

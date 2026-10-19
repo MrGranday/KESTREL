@@ -41,6 +41,7 @@ import {
   checkBound,
   checkCapacity,
   checkId,
+  checkKeyHash,
   checkPlan,
   checkRef,
   checkRegion,
@@ -71,6 +72,7 @@ export {
   PROJECT_TIERS,
   checkBound,
   checkId,
+  checkKeyHash,
   checkPlan,
   checkRef,
   checkRegion,
@@ -109,6 +111,8 @@ export interface ControlStore {
   listProjects(orgId: unknown, limit: unknown, cursor?: unknown): Promise<Page<StoredProject>>;
   createKey(input: unknown, now: unknown): Promise<KeyRecord>;
   getKey(id: unknown): Promise<KeyRecord | undefined>;
+  /** Look up a key by the SHA-256 hex of its issued token (FR-API-013). */
+  getKeyByHash(hash: unknown): Promise<KeyRecord | undefined>;
   listKeys(projectId: unknown, limit: unknown, cursor?: unknown): Promise<Page<KeyRecord>>;
   isKeyUsable(id: unknown, now: unknown): Promise<boolean>;
   rotateKey(id: unknown, actor: unknown, now: unknown, graceMs: unknown): Promise<KeyRecord>;
@@ -137,6 +141,7 @@ export class InMemoryControlStore implements ControlStore {
   private readonly byRef = new Map<string, StoredProject>();
   private readonly byId = new Map<string, StoredProject>();
   private readonly keys = new Map<string, KeyRecord>();
+  private readonly keyHashToId = new Map<string, string>();
   private readonly auditLog: AuditRecord[] = [];
   private readonly newId: () => string;
   private readonly newRef: () => string;
@@ -263,9 +268,10 @@ export class InMemoryControlStore implements ControlStore {
 
   /**
    * Create API-key metadata for an existing project (SRS §11.2 key metadata;
-   * FR-API-011/FR-PL-004). Material (hashing, prefix secret) is never stored
-   * here — only the metadata the lifecycle transitions operate on. The id is
-   * generated and re-validated; the referenced project must exist (fail closed).
+   * FR-API-011/FR-PL-004). The optional `input.keyHash` is the SHA-256 hex of
+   * the issued token (FR-API-013): the raw material is never stored, only the
+   * hash, and a duplicate hash fails closed. The id is generated and
+   * re-validated; the referenced project must exist (fail closed).
    */
   createKey(input: unknown, now: unknown): Promise<KeyRecord> {
     return runSync(() => {
@@ -276,6 +282,10 @@ export class InMemoryControlStore implements ControlStore {
       if (!this.byId.has(projectId)) {
         throw fail();
       }
+      const keyHash = input.keyHash === undefined ? null : checkKeyHash(input.keyHash);
+      if (keyHash !== null && this.keyHashToId.has(keyHash)) {
+        throw fail();
+      }
       const at = checkTime(now);
       checkCapacity(this.keys.size, this.maxKeys);
       const id = checkId(this.newId());
@@ -284,6 +294,9 @@ export class InMemoryControlStore implements ControlStore {
       }
       const key = createKeyRecord({ id, projectId, kind: input.kind, name: input.name }, at);
       this.keys.set(key.id, key);
+      if (keyHash !== null) {
+        this.keyHashToId.set(keyHash, key.id);
+      }
       this.record({ actor: "system", action: "key.created", target: key.id, at });
       return key;
     });
@@ -291,6 +304,15 @@ export class InMemoryControlStore implements ControlStore {
 
   getKey(id: unknown): Promise<KeyRecord | undefined> {
     return runSync(() => this.keyById(id));
+  }
+
+  /** Resolve a key by the hash of its issued token (unknown hash = absent). */
+  getKeyByHash(hash: unknown): Promise<KeyRecord | undefined> {
+    return runSync(() => {
+      const digest = checkKeyHash(hash);
+      const id = this.keyHashToId.get(digest);
+      return id === undefined ? undefined : this.keys.get(id);
+    });
   }
 
   /**

@@ -39,7 +39,7 @@ await integration("control-plane schema (integration)", async () => {
   before(async () => {
     await runMigrations(pool);
     await pool.query(
-      "TRUNCATE idempotency_keys, operations, audit_events, project_api_keys, projects, organizations RESTART IDENTITY CASCADE",
+      "TRUNCATE project_api_key_material, idempotency_keys, operations, audit_events, project_api_keys, projects, organizations RESTART IDENTITY CASCADE",
     );
     const org = await pool.query<{ id: string }>(
       "INSERT INTO organizations (name) VALUES ($1) RETURNING id",
@@ -215,6 +215,52 @@ await integration("control-plane schema (integration)", async () => {
         ),
       "23505",
       "duplicate idempotency key",
+    );
+  });
+
+  await it("fr_api_013__key_material_hash_is_hex_and_one_per_key", async () => {
+    const project = await pool.query<{ id: string }>(
+      `INSERT INTO projects (org_id, ref, name, region, tier)
+       VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+      [orgId, "abcdefghij012345678e", "Material", "eu-central-1", "S"],
+    );
+    const projectId = project.rows[0]?.id ?? "";
+    const key = await pool.query<{ id: string }>(
+      "INSERT INTO project_api_keys (project_id, kind, name) VALUES ($1,$2,$3) RETURNING id",
+      [projectId, "publishable", "web"],
+    );
+    const keyId = key.rows[0]?.id ?? "";
+    const hash = "a".repeat(64);
+    await pool.query("INSERT INTO project_api_key_material (key_hash, key_id) VALUES ($1,$2)", [
+      hash,
+      keyId,
+    ]);
+    await expectPgCode(
+      () =>
+        pool.query("INSERT INTO project_api_key_material (key_hash, key_id) VALUES ($1,$2)", [
+          "b".repeat(64),
+          keyId,
+        ]),
+      "23505",
+      "one material row per key",
+    );
+    await expectPgCode(
+      () =>
+        pool.query("INSERT INTO project_api_key_material (key_hash, key_id) VALUES ($1,$2)", [
+          "not-hex",
+          keyId,
+        ]),
+      "23514",
+      "non-hex hash",
+    );
+    await expectPgCode(
+      () =>
+        pool.query("INSERT INTO project_api_key_material (key_hash, key_id) VALUES ($1,$2)", [
+          "c".repeat(64),
+          "00000000-0000-4000-8000-000000000000",
+        ]),
+      "23503",
+      "unknown key",
     );
   });
 

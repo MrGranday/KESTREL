@@ -21,6 +21,12 @@
 export const PUBLISHABLE_PREFIX = "sb_publishable_";
 export const SECRET_PREFIX = "sb_secret_";
 
+/**
+ * Header carrying a project API key (SRS §19.2: keys travel in the `apikey`
+ * header, never as a Bearer token). Lowercase per HTTP field-name rules.
+ */
+export const API_KEY_HEADER = "apikey";
+
 const MAX_KEY_LENGTH = 256;
 const MAX_UA_LENGTH = 1024;
 

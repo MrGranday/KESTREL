@@ -52,6 +52,16 @@ export interface KeyDto {
   readonly last_used_at: number | null;
 }
 
+/**
+ * Created-key response: the metadata plus the one-time `key` field
+ * (FR-API-013/FR-PL-004). `key` carries the raw token on the FIRST creation
+ * and is always `null` on an idempotent replay, because raw material is never
+ * persisted (only its hash) — so it cannot be re-shown.
+ */
+export interface CreatedKeyDto extends KeyDto {
+  readonly key: string | null;
+}
+
 /** Audit-log row (SRS §11.1 audit event). */
 export interface AuditDto {
   readonly actor: string;
@@ -103,6 +113,10 @@ export function toKey(record: KeyRecord): KeyDto {
     grace_until: record.graceUntil,
     last_used_at: record.lastUsedAt,
   };
+}
+
+export function toCreatedKey(record: KeyRecord, key: string | null): CreatedKeyDto {
+  return { ...toKey(record), key };
 }
 
 export function toAudit(record: AuditRecord): AuditDto {

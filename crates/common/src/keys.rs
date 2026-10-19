@@ -15,9 +15,13 @@
 pub const PUBLISHABLE_PREFIX: &str = "sb_publishable_";
 /// Allow-listed secret-key prefix (SRS FR-API-013).
 pub const SECRET_PREFIX: &str = "sb_secret_";
+/// Header carrying a project API key (SRS §19.2; never a Bearer token).
+pub const API_KEY_HEADER: &str = "apikey";
 
 const MAX_KEY_LENGTH: usize = 256;
 const MAX_UA_LENGTH: usize = 1024;
+/// Body length of an issued key (chars after the prefix; SRS FR-API-013).
+pub const KEY_MATERIAL_LENGTH: usize = 32;
 
 /// Key privilege class. The value itself is never returned or logged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +72,23 @@ pub fn parse_api_key(value: &str) -> Result<ApiKeyKind, KeyError> {
     } else {
         Err(KeyError::new("control.bad_request"))
     }
+}
+
+/// Strict parse of a well-formed ISSUED token (FR-API-013): allow-listed
+/// prefix plus exactly [`KEY_MATERIAL_LENGTH`] ASCII-alphanumeric body chars.
+/// [`parse_api_key`] stays lenient (the gateway classifies, then looks the
+/// hash up); this stricter check mirrors `control-plane` `parseKeyMaterial`.
+pub fn parse_key_material(value: &str) -> Result<ApiKeyKind, KeyError> {
+    let kind = parse_api_key(value)?;
+    let prefix_len = match kind {
+        ApiKeyKind::Publishable => PUBLISHABLE_PREFIX.len(),
+        ApiKeyKind::Secret => SECRET_PREFIX.len(),
+    };
+    let body = &value[prefix_len..];
+    if body.len() != KEY_MATERIAL_LENGTH || !body.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err(KeyError::new("control.bad_request"));
+    }
+    Ok(kind)
 }
 
 /// Resolve the Postgres role for a request (FR-API-014 matrix). A user
@@ -273,5 +294,27 @@ mod tests {
             guards += 1;
         }
         assert!(guards >= 3, "fixture missing guard cases");
+    }
+
+    #[test]
+    fn fr_api_013__shared_contract_fixture_key_material() {
+        let mut checked = 0;
+        for fields in cases("material") {
+            assert_eq!(fields.len(), 3, "{fields:?}");
+            let input = expand(&fields[1]);
+            let got = match parse_key_material(&input) {
+                Ok(ApiKeyKind::Publishable) => "publishable",
+                Ok(ApiKeyKind::Secret) => "secret",
+                Err(_) => "ERROR",
+            };
+            assert_eq!(got, fields[2], "input={input:?}");
+            checked += 1;
+        }
+        assert!(checked >= 10, "fixture missing material cases");
+    }
+
+    #[test]
+    fn fr_api_013__header_is_apikey() {
+        assert_eq!(API_KEY_HEADER, "apikey");
     }
 }

@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Kestrel Control Plane API",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "description": "Organisations, projects, keys, audit. Implemented over an in-memory store stand-in (P1-E02-T01/T03 partial); persistence arrives with the control database and auth with the ADR-012 IdP. Response bodies mirror the SRS 11.2 column names and are provisional."
   },
   "paths": {
@@ -184,7 +184,7 @@
     "/v1/projects/{ref}/keys": {
       "post": {
         "operationId": "createKey",
-        "summary": "Create an API key's metadata (idempotent; no key material).",
+        "summary": "Create an API key; the raw key is returned once (idempotent).",
         "parameters": [
           { "$ref": "#/components/parameters/Ref" },
           { "$ref": "#/components/parameters/IdempotencyKey" }
@@ -197,8 +197,10 @@
         },
         "responses": {
           "201": {
-            "description": "Created (or replayed).",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Key" } } }
+            "description": "Created (raw key in `key`) or replayed (`key` is null).",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/CreatedKey" } }
+            }
           },
           "400": { "$ref": "#/components/responses/BadRequest" },
           "404": { "$ref": "#/components/responses/NotFound" },
@@ -453,6 +455,22 @@
         }
       },
       "KeyList": { "$ref": "#/components/schemas/PageEnvelope" },
+      "CreatedKey": {
+        "allOf": [
+          { "$ref": "#/components/schemas/Key" },
+          {
+            "type": "object",
+            "required": ["key"],
+            "properties": {
+              "key": {
+                "type": "string",
+                "nullable": true,
+                "description": "One-time raw token (`sb_publishable_`/`sb_secret_` + 32 base62 chars); null on replay. Never stored."
+              }
+            }
+          }
+        ]
+      },
       "RotateRequest": {
         "type": "object",
         "required": ["actor", "grace_ms"],

@@ -118,8 +118,9 @@ await integration("control-plane HTTP over Postgres (integration)", async () => 
       payload: { kind: "secret", name: "server" },
     });
     assert.equal(keyRes.statusCode, 201);
-    const key = keyRes.json<{ id: string; status: string }>();
+    const key = keyRes.json<{ id: string; status: string; key: string | null }>();
     assert.equal(key.status, "active");
+    assert.match(key.key ?? "", /^sb_secret_[0-9A-Za-z]{32}$/);
 
     const keys = await app.inject({ method: "GET", url: `/v1/projects/${project.ref}/keys` });
     assert.equal(keys.statusCode, 200);

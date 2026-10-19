@@ -209,6 +209,23 @@ await integration("PgControlStore (integration, P1-E02-T01)", async () => {
     assert.equal((await s.listAudit()).length, auditAfter);
   });
 
+  await it("fr_api_013__key_hash_persists_and_resolves_once", async () => {
+    const s = store();
+    const org = await s.createOrg({ name: "a" }, NOW);
+    const project = await s.createProject({ orgId: org.id, name: "1", tier: "S" }, NOW);
+    const hash = "d".repeat(64);
+    const key = await s.createKey(
+      { projectId: project.id, kind: "publishable", name: "web", keyHash: hash },
+      NOW + 2,
+    );
+    assert.equal((await s.getKeyByHash(hash))?.id, key.id);
+    assert.equal(await s.getKeyByHash("e".repeat(64)), undefined);
+    await assert.rejects(
+      s.createKey({ projectId: project.id, kind: "secret", name: "dup", keyHash: hash }, NOW + 3),
+      InputError,
+    );
+  });
+
   await it("fr_api_011__list_keys_scoped_to_project_with_cursor", async () => {
     const s = store();
     const org = await s.createOrg({ name: "a" }, NOW);

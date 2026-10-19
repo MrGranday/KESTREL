@@ -11,6 +11,8 @@ interface KeyJson {
   created_at: number;
   grace_until: number | null;
   last_used_at: number | null;
+  /** One-time raw token: present on create, null on replay/list/get. */
+  key?: string | null;
 }
 
 async function project(app: ReturnType<typeof makeApp>["app"]): Promise<string> {
@@ -20,7 +22,7 @@ async function project(app: ReturnType<typeof makeApp>["app"]): Promise<string> 
 }
 
 await describe("HTTP project keys (FR-API-011/013, SRS 11.2)", async () => {
-  await it("fr_api_013__create_key_returns_201_active_no_material", async () => {
+  await it("fr_api_013__create_key_returns_201_with_one_time_material", async () => {
     const { app, clock } = makeApp();
     const ref = await project(app);
     const res = await postKey(app, ref, { kind: "secret", name: "server" }, "k1");
@@ -30,7 +32,17 @@ await describe("HTTP project keys (FR-API-011/013, SRS 11.2)", async () => {
     assert.equal(body.status, "active");
     assert.equal(body.grace_until, null);
     assert.equal(body.created_at, clock.value);
+    assert.match(body.key ?? "", /^sb_secret_[0-9A-Za-z]{32}$/);
     assert.ok(!("material" in body) && !("hash" in body));
+  });
+
+  await it("fr_api_013__publishable_create_uses_the_publishable_prefix", async () => {
+    const { app } = makeApp();
+    const ref = await project(app);
+    const body = (
+      await postKey(app, ref, { kind: "publishable", name: "web" }, "k1")
+    ).json<KeyJson>();
+    assert.match(body.key ?? "", /^sb_publishable_[0-9A-Za-z]{32}$/);
   });
 
   await it("fr_api_013__unknown_project_ref_is_404", async () => {
@@ -39,7 +51,7 @@ await describe("HTTP project keys (FR-API-011/013, SRS 11.2)", async () => {
     assert.equal(res.statusCode, 404);
   });
 
-  await it("srs_11_4__key_replay_returns_same_key", async () => {
+  await it("srs_11_4__key_replay_returns_same_key_without_material", async () => {
     const { app } = makeApp();
     const ref = await project(app);
     const first = await postKey(app, ref, { kind: "publishable", name: "browser" }, "k1");
@@ -47,6 +59,8 @@ await describe("HTTP project keys (FR-API-011/013, SRS 11.2)", async () => {
     assert.equal(second.statusCode, 201);
     assert.equal(second.headers["idempotency-replay"], "true");
     assert.equal(second.json<KeyJson>().id, first.json<KeyJson>().id);
+    assert.match(first.json<KeyJson>().key ?? "", /^sb_publishable_[0-9A-Za-z]{32}$/);
+    assert.equal(second.json<KeyJson>().key, null);
   });
 
   await it("fr_api_013__list_and_get_keys", async () => {
@@ -56,10 +70,15 @@ await describe("HTTP project keys (FR-API-011/013, SRS 11.2)", async () => {
     const id = created.json<KeyJson>().id;
     const listed = await app.inject({ method: "GET", url: `/v1/projects/${ref}/keys` });
     assert.equal(listed.statusCode, 200);
-    assert.equal(listed.json<{ items: KeyJson[] }>().items.length, 1);
+    const items = listed.json<{ items: KeyJson[] }>().items;
+    assert.equal(items.length, 1);
+    const firstItem = items[0];
+    assert.ok(firstItem !== undefined);
+    assert.ok(!("key" in firstItem));
     const got = await app.inject({ method: "GET", url: `/v1/keys/${id}` });
     assert.equal(got.statusCode, 200);
     assert.equal(got.json<KeyJson>().id, id);
+    assert.ok(!("key" in got.json<KeyJson>()));
     const missing = await app.inject({ method: "GET", url: "/v1/keys/nope" });
     assert.equal(missing.statusCode, 404);
   });

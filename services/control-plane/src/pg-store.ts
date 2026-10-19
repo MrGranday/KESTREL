@@ -15,8 +15,9 @@
  * - audit log: append-only and unbounded here, versus the in-memory bounded
  *   drop-oldest ring.
  *
- * No key material is ever stored. Timestamps are epoch milliseconds in the
- * record objects and `timestamptz` in the database.
+ * No raw key material is ever stored: only the SHA-256 hex of an issued token
+ * in `project_api_key_material` (FR-API-013). Timestamps are epoch
+ * milliseconds in the record objects and `timestamptz` in the database.
  */
 
 import type { Pool, PoolClient } from "pg";
@@ -40,6 +41,7 @@ import {
   MAX_ORG_NAME,
   REF_ATTEMPTS,
   checkId,
+  checkKeyHash,
   checkPlan,
   checkRef,
   checkRegion,
@@ -426,6 +428,7 @@ export class PgControlStore implements ControlStore {
     }
     const projectId = checkUuid(input.projectId);
     const at = checkTime(now);
+    const keyHash = input.keyHash === undefined ? null : checkKeyHash(input.keyHash);
     const id = checkUuid(this.newId());
     const key = createKeyRecord({ id, projectId, kind: input.kind, name: input.name }, at);
     return this.tx(async (client) => {
@@ -441,6 +444,12 @@ export class PgControlStore implements ControlStore {
           [key.id, projectId, key.kind, key.name, new Date(at)],
         );
         row = res.rows[0];
+        if (keyHash !== null) {
+          await client.query(
+            `INSERT INTO project_api_key_material (key_hash, key_id) VALUES ($1, $2)`,
+            [keyHash, key.id],
+          );
+        }
       } catch (error) {
         toInputError(error);
       }
@@ -465,6 +474,18 @@ export class PgControlStore implements ControlStore {
     const res = await this.pool.query<KeyRow>(`SELECT * FROM project_api_keys WHERE id = $1`, [
       key,
     ]);
+    const row = res.rows[0];
+    return row === undefined ? undefined : toKey(row);
+  }
+
+  async getKeyByHash(hash: unknown): Promise<KeyRecord | undefined> {
+    const digest = checkKeyHash(hash);
+    const res = await this.pool.query<KeyRow>(
+      `SELECT k.* FROM project_api_keys k
+       JOIN project_api_key_material m ON m.key_id = k.id
+       WHERE m.key_hash = $1`,
+      [digest],
+    );
     const row = res.rows[0];
     return row === undefined ? undefined : toKey(row);
   }

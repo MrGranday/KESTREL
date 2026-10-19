@@ -18,10 +18,11 @@
 
 import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { toAudit, toKey, toList, toOrg, toProject } from "./dto.ts";
+import { toAudit, toCreatedKey, toKey, toList, toOrg, toProject } from "./dto.ts";
 import { IDEMPOTENCY_KEY_HEADER, InputError, errorBody } from "./errors.ts";
 import type { ControlErrorCode } from "./errors.ts";
 import type { IdempotencyStore } from "./idempotency.ts";
+import { generateApiKey, hashApiKey } from "./key-material.ts";
 import { DEFAULT_PAGE_SIZE, clampPageSize, decodeCursor, encodeCursor } from "./pagination.ts";
 import type { ControlStore } from "./store.ts";
 
@@ -435,6 +436,11 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   );
 
   // --- Project API keys ---------------------------------------------------
+  // Creating a key issues fresh opaque material (FR-API-013): the raw token is
+  // returned once in `key` and only its SHA-256 hash is persisted. An
+  // idempotent replay returns the same metadata with `key: null` (material is
+  // never stored, so it cannot be shown twice) and the `idempotency-replay`
+  // header.
   app.post<{ Params: RefParams; Body: KeyBody }>(
     "/v1/projects/:ref/keys",
     {
@@ -456,15 +462,21 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
         key,
         hashBody(request.body),
         async () => {
+          const material = generateApiKey(request.body.kind);
           const record = await deps.store.createKey(
-            { projectId: project.id, kind: request.body.kind, name: request.body.name },
+            {
+              projectId: project.id,
+              kind: request.body.kind,
+              name: request.body.name,
+              keyHash: hashApiKey(material),
+            },
             deps.now(),
           );
-          return { response: record.id, result: toKey(record) };
+          return { response: record.id, result: toCreatedKey(record, material) };
         },
         async (response) => {
           const record = await deps.store.getKey(response);
-          return record === undefined ? undefined : toKey(record);
+          return record === undefined ? undefined : toCreatedKey(record, null);
         },
       );
       if (!outcome.ok) {

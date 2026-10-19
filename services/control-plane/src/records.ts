@@ -33,6 +33,10 @@ export const MAX_ID = 128;
 export const REF_LENGTH = 20;
 export const REF_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 export const REF_ATTEMPTS = 8;
+/** SHA-256 hex digest length of a stored API-key hash (FR-API-013). */
+export const KEY_HASH_LENGTH = 64;
+/** Allow-list pattern for a stored key hash (lowercase hex). */
+export const KEY_HASH_PATTERN = /^[0-9a-f]{64}$/;
 
 /** Stored organisation row (SRS §11.2 `organizations`). */
 export interface OrgRecord {
@@ -147,6 +151,14 @@ export function checkCapacity(size: number, max: number): void {
   if (size >= max) {
     throw fail();
   }
+}
+
+/** Validate a stored API-key hash (64 lowercase hex chars). */
+export function checkKeyHash(value: unknown): string {
+  if (typeof value !== "string" || !KEY_HASH_PATTERN.test(value)) {
+    throw fail();
+  }
+  return value;
 }
 
 /** Validate a configured capacity bound (positive integer within `max`). */

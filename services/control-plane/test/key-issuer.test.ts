@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { InputError } from "../src/errors.ts";
 import { InMemoryIdempotencyStore } from "../src/idempotency.ts";
+import { hashApiKey } from "../src/key-material.ts";
 import { KeyIssuer } from "../src/key-issuer.ts";
 import { InMemoryControlStore } from "../src/store.ts";
 
@@ -26,13 +27,15 @@ function input(projectId: string, name = "server") {
 }
 
 await describe("idempotent API-key issuance (FR-API-011, SRS 11.4)", async () => {
-  await it("fr_api_011__first_issue_creates_an_active_key", async () => {
-    const { issuer, project } = await setup();
+  await it("fr_api_011__first_issue_creates_an_active_key_with_material", async () => {
+    const { issuer, store, project } = await setup();
     const res = await issuer.issue(input(project.id), "key1", "hash1", NOW + 2);
     assert.equal(res.replayed, false);
     assert.equal(res.key.status, "active");
     assert.equal(res.key.projectId, project.id);
     assert.equal(res.key.kind, "secret");
+    assert.match(res.keyMaterial ?? "", /^sb_secret_[0-9A-Za-z]{32}$/);
+    assert.equal((await store.getKeyByHash(hashApiKey(res.keyMaterial ?? "")))?.id, res.key.id);
   });
 
   await it("fr_api_011__replay_returns_the_same_key_without_side_effects", async () => {
@@ -42,6 +45,7 @@ await describe("idempotent API-key issuance (FR-API-011, SRS 11.4)", async () =>
     const second = await issuer.issue(input(project.id), "key1", "hash1", NOW + 3);
     assert.equal(second.replayed, true);
     assert.equal(second.key.id, first.key.id);
+    assert.equal(second.keyMaterial, null);
     assert.equal((await store.listAudit()).length, auditAfter);
     assert.equal((await store.listKeys(project.id, 10)).items.length, 1);
   });

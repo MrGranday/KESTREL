@@ -23,6 +23,11 @@ await describe("control-plane contract (FR-API-008)", async () => {
     const components = (spec as Record<string, unknown>)["components"] as Record<string, unknown>;
     const schemas = components["schemas"] as Record<string, Record<string, unknown>>;
     assert.equal(schemas["OrgCreate"]?.["additionalProperties"], false);
+    const createdKey = schemas["CreatedKey"]?.["allOf"] as
+      Array<Record<string, unknown>> | undefined;
+    assert.ok(Array.isArray(createdKey) && createdKey.length === 2, "CreatedKey allOf");
+    const keyField = createdKey[1]?.["required"] as string[] | undefined;
+    assert.ok(keyField?.includes("key"), "CreatedKey must require the one-time key field");
     const errorRequired = (
       schemas["Error"]?.["properties"] as Record<string, Record<string, unknown>>
     )["error"]?.["required"] as string[];

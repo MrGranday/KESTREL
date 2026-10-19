@@ -13,16 +13,26 @@
  * leak across projects. The stored response is the created key's `id` (a
  * bounded string), resolved back through the registry on replay (fail closed).
  *
- * No HTTP mapping, no key material: both remain deferred.
+ * Issuance mints fresh opaque material (FR-API-013) and persists only its
+ * SHA-256 hash: the raw token is returned once via `keyMaterial` and is `null`
+ * on replay, because it is never stored. No HTTP mapping here — the routes
+ * layer owns status codes and headers.
  */
 
 import { InputError } from "./errors.ts";
 import type { IdempotencyStore } from "./idempotency.ts";
+import { generateApiKey, hashApiKey } from "./key-material.ts";
+import { ApiKeyError } from "./keys.ts";
 import type { KeyRecord } from "./key-lifecycle.ts";
 import type { ControlStore } from "./store.ts";
 
 export interface IssuedKey {
   readonly key: KeyRecord;
+  /**
+   * The one-time raw token (FR-API-013): present only on the first issue,
+   * `null` on an idempotent replay because raw material is never persisted.
+   */
+  readonly keyMaterial: string | null;
   /** True when returned from the idempotency cache (no side effects run). */
   readonly replayed: boolean;
 }
@@ -70,11 +80,18 @@ export class KeyIssuer {
       if (replayed === undefined) {
         throw fail();
       }
-      return { key: replayed, replayed: true };
+      return { key: replayed, keyMaterial: null, replayed: true };
+    }
+    let keyMaterial: string;
+    try {
+      keyMaterial = generateApiKey(input.kind);
+    } catch (error) {
+      await this.idempotency.abort(scope, key, now);
+      throw error instanceof ApiKeyError ? fail() : error;
     }
     let created: KeyRecord;
     try {
-      created = await this.store.createKey(input, now);
+      created = await this.store.createKey({ ...input, keyHash: hashApiKey(keyMaterial) }, now);
     } catch (error) {
       await this.idempotency.abort(scope, key, now);
       throw error;
@@ -82,6 +99,6 @@ export class KeyIssuer {
     if (!(await this.idempotency.complete(scope, key, created.id, now))) {
       throw fail();
     }
-    return { key: created, replayed: false };
+    return { key: created, keyMaterial, replayed: false };
   }
 }

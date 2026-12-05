@@ -37,6 +37,7 @@ updates:
           - "7.x"
       - dependency-name: "@types/node"
         versions:
+          - "25.x"
           - "26.x"
 
   - package-ecosystem: npm
@@ -60,6 +61,7 @@ updates:
           - "7.x"
       - dependency-name: "@types/node"
         versions:
+          - "25.x"
           - "26.x"
 
   - package-ecosystem: npm
@@ -83,6 +85,7 @@ updates:
           - "7.x"
       - dependency-name: "@types/node"
         versions:
+          - "25.x"
           - "26.x"
 
   - package-ecosystem: npm
@@ -106,6 +109,7 @@ updates:
           - "7.x"
       - dependency-name: "@types/node"
         versions:
+          - "25.x"
           - "26.x"
 
   - package-ecosystem: github-actions

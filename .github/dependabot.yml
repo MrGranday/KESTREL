@@ -24,6 +24,20 @@ updates:
     labels:
       - dependencies
       - typescript
+    groups:
+      npm-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+    ignore:
+      - dependency-name: "typescript"
+        versions:
+          - "7.x"
+      - dependency-name: "@types/node"
+        versions:
+          - "26.x"
 
   - package-ecosystem: npm
     directory: "/packages/sdk-js"
@@ -33,6 +47,20 @@ updates:
     labels:
       - dependencies
       - typescript
+    groups:
+      npm-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+    ignore:
+      - dependency-name: "typescript"
+        versions:
+          - "7.x"
+      - dependency-name: "@types/node"
+        versions:
+          - "26.x"
 
   - package-ecosystem: npm
     directory: "/packages/policy-linter"
@@ -42,6 +70,20 @@ updates:
     labels:
       - dependencies
       - typescript
+    groups:
+      npm-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+    ignore:
+      - dependency-name: "typescript"
+        versions:
+          - "7.x"
+      - dependency-name: "@types/node"
+        versions:
+          - "26.x"
 
   - package-ecosystem: npm
     directory: "/apps/studio"
@@ -51,6 +93,20 @@ updates:
     labels:
       - dependencies
       - typescript
+    groups:
+      npm-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+    ignore:
+      - dependency-name: "typescript"
+        versions:
+          - "7.x"
+      - dependency-name: "@types/node"
+        versions:
+          - "26.x"
 
   - package-ecosystem: github-actions
     directory: "/"
@@ -60,3 +116,7 @@ updates:
     labels:
       - dependencies
       - ci
+    groups:
+      github-actions:
+        patterns:
+          - "*"

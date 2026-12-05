@@ -1,5 +1,11 @@
 # KESTREL — Postgres-based Backend-as-a-Service
 
+[![CI](https://github.com/MrGranday/KESTREL/actions/workflows/ci.yml/badge.svg)](https://github.com/MrGranday/KESTREL/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Rust](https://img.shields.io/badge/Rust-stable-dea584.svg)](rust-toolchain.toml)
+[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6.svg)](CODING_STANDARDS.md)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+
 KESTREL is a Backend-as-a-Service built around one idea: **every project gets
 its own Postgres database**, fronted by generated REST APIs, authentication,
 storage, realtime, functions, and jobs — with spend caps, secure-by-default
@@ -154,6 +160,33 @@ npm run format:check            # prettier
 `.github/workflows/ci.yml` for what CI enforces (Rust gates on
 windows-latest plus every TypeScript package gate).
 
+## Community and contributor tracks
+
+KESTREL is built in the open and welcomes contributors at every level. Start
+with [CONTRIBUTING.md](CONTRIBUTING.md) and
+[docs/CONTRIBUTOR-GUIDE.md](docs/CONTRIBUTOR-GUIDE.md), then pick a track:
+
+| Track | Live issues | Good for |
+|---|---|---|
+| Beginner | `is:issue is:open label:beginner` | Docs, tests, CLI polish, first PR |
+| Good first issue | `is:issue is:open label:"good first issue"` | A curated first contribution |
+| Intermediate | `is:issue is:open label:intermediate` | One crate or service with tests |
+| Advanced | `is:issue is:open label:advanced` | Architecture, security, performance |
+| Help wanted | `is:issue is:open label:"help wanted"` | Maintainer-requested work |
+
+- [Code of Conduct](CODE_OF_CONDUCT.md) — expected behavior in every space.
+- [Support](SUPPORT.md) — questions, bugs, features, and security reports.
+- [Governance](GOVERNANCE.md) and [Maintainers](MAINTAINERS.md) — how decisions
+  and responsibilities work.
+- [Roadmap](ROADMAP.md) — phases and current focus.
+- [Issue registry](docs/ISSUES.md) — current backlog by milestone.
+- [Issue taxonomy](docs/ISSUE-TAXONOMY.md) — labels, milestones, and how to
+  write a good issue.
+- [Review policy](docs/REVIEW-POLICY.md) — what reviewers look for.
+
+AI-assisted contributions are welcome, but you must understand and test every
+line. Security-critical paths need qualified human review.
+
 ## Documentation map
 
 | Document | Role |
@@ -171,6 +204,8 @@ windows-latest plus every TypeScript package gate).
 
 ## Contributing
 
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) and the
+  [contributor guide](docs/CONTRIBUTOR-GUIDE.md) first.
 - Trunk-based: branch `task/<ID>-<slug>` (e.g. `task/P1-E03-T02-keyset`), one
   task per PR, Conventional Commits (`feat:`, `fix:`, `docs:`, …) with the
   task ID. Never commit to `main` directly.
@@ -178,9 +213,10 @@ windows-latest plus every TypeScript package gate).
   abuse + cross-tenant cases; never delete or weaken a test to make CI pass.
 - Security from the first line: answer the per-change questions in
   `SECURITY.md` §3 in every PR; security-critical paths need qualified human
-  review.
+  review. Report vulnerabilities privately per `SECURITY.md`.
 - Boring technology: new dependency/service/store/protocol needs an ADR first;
   dependencies pin exact versions ≥ 14 days old with licences checked.
+- Be kind. The [Code of Conduct](CODE_OF_CONDUCT.md) applies everywhere.
 
 ## License
 

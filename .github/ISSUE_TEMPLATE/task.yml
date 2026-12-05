@@ -1,0 +1,66 @@
+name: Implementation task
+description: A scoped task tied to a phase or requirement
+title: "task: "
+labels: ["triage"]
+body:
+  - type: input
+    id: task-id
+    attributes:
+      label: Task / requirement IDs
+      placeholder: "P1-E03-T02, FR-API-003"
+    validations:
+      required: true
+  - type: dropdown
+    id: level
+    attributes:
+      label: Experience level
+      options:
+        - beginner
+        - intermediate
+        - advanced
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: What exists now and what is missing?
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      placeholder: |
+        - [ ] ...
+        - [ ] ...
+    validations:
+      required: true
+  - type: textarea
+    id: tests
+    attributes:
+      label: Tests expected
+      description: Happy path, validation, authz, cross-tenant, limits, failure injection.
+    validations:
+      required: true
+  - type: textarea
+    id: security
+    attributes:
+      label: Security notes
+      description: Answer the relevant SECURITY.md section 3 questions.
+    validations:
+      required: true
+  - type: input
+    id: depends
+    attributes:
+      label: Dependencies
+      placeholder: "Task IDs or issues that must land first"
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: This task is bounded and does not bundle unrelated work.
+          required: true
+        - label: I read the relevant phase file and coding standards.
+          required: true

@@ -1,0 +1,70 @@
+name: Feature request
+description: Propose a new capability or improvement
+title: "feat: "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the problem first. Large features should start as a design
+        discussion or ADR before implementation.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What user or operator problem does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: What should happen, and for whom?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - gateway
+        - data-api
+        - control-plane
+        - sdk
+        - policy-linter
+        - migrate
+        - cli
+        - studio
+        - infrastructure
+        - docs
+        - other
+    validations:
+      required: true
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Scope
+      options:
+        - Small (docs, CLI polish, one function)
+        - Medium (one crate or service)
+        - Large (cross-service or public contract)
+    validations:
+      required: true
+  - type: textarea
+    id: security
+    attributes:
+      label: Security and tenancy impact
+      description: Does this touch auth, tenant isolation, secrets, billing, or restore?
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues and discussions.
+          required: true

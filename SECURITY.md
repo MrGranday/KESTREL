@@ -4,6 +4,25 @@
 > Cite control IDs (e.g. `SEC-TEN-03`) in PR descriptions.
 > **Honesty rule:** this document defines engineering controls. It is not a certification and does not guarantee absence of vulnerabilities. Say what was tested; never claim compliance you do not hold.
 
+## Reporting a vulnerability
+
+Do **not** open a public issue for a suspected vulnerability.
+
+- Use GitHub private vulnerability reporting:
+  <https://github.com/MrGranday/KESTREL/security/advisories/new>.
+- If that is unavailable, contact the maintainer listed in
+  [MAINTAINERS.md](MAINTAINERS.md) through a private channel.
+- Include the affected component and commit, a minimal reproduction, impact,
+  and any suggested fix. Do not include third-party data or secrets.
+- Test only against your own local deployment. Do not test production, other
+  tenants, or accounts you do not own.
+- We aim to acknowledge within 3 business days and to agree a disclosure
+  timeline with you. Please give us reasonable time to fix before publishing.
+- Credit is offered in the advisory and release notes unless you prefer to
+  remain anonymous.
+
+This is a volunteer project and this policy is not a bug bounty programme.
+
 ## 1. Frameworks this design is mapped to (use them as review lenses)
 | Framework | Use |
 |---|---|

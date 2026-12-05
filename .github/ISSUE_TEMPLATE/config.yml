@@ -1,0 +1,14 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Contributing guide
+    url: https://github.com/MrGranday/KESTREL/blob/main/CONTRIBUTING.md
+    about: Read this before opening your first pull request.
+  - name: Contributor guide
+    url: https://github.com/MrGranday/KESTREL/blob/main/docs/CONTRIBUTOR-GUIDE.md
+    about: Step-by-step path from clone to merged PR.
+  - name: Security policy
+    url: https://github.com/MrGranday/KESTREL/security/policy
+    about: Report vulnerabilities privately; do not open a public issue.
+  - name: Support
+    url: https://github.com/MrGranday/KESTREL/blob/main/SUPPORT.md
+    about: Where to ask questions and report bugs.

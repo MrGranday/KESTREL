@@ -37,8 +37,10 @@ test-isolation:
 	@exit 1
 
 test-contract:
-	@echo "NOT IMPLEMENTED: OpenAPI conformance from packages/schemas."
-	@exit 1
+	cargo test -p kestrel-common shared_contract_fixture
+	cargo test -p kestrel-data-api shared_contract_fixture
+	node --test packages\sdk-js\test\*contract*.test.ts
+	node --test services\control-plane\test\*contract*.test.ts
 
 security:
 	cargo deny check 2>&1 || echo "cargo-deny not installed (SEC-SC-01: pending)"

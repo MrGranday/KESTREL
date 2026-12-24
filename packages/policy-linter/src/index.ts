@@ -4,7 +4,7 @@
  * as a fail-closed fallback. The `Finding` shape stays stable.
  */
 
-export { PolicyLintError, lintPolicySet, lintSql } from "./rules.ts";
+export { PolicyLintError, lintMigrationSql, lintPolicySet, lintSql } from "./rules.ts";
 export type { Finding, IndexDef, PolicyDef, RuleId, Severity } from "./rules.ts";
 export { parseSource, stripComments, tokenize } from "./parse.ts";
 export type {

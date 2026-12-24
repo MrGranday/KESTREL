@@ -74,7 +74,7 @@ Done when: usability test passes.
 
 | Task | Title | Requirements | Depends | Acceptance | Status |
 |---|---|---|---|---|---|
-| P1-E07-T01 | Table editor + SQL editor (read-only default on prod, row-count guard) + API docs | §6.10, DESIGN_SYSTEM §4/6 | P1-E03-T02 | Keyboard/a11y checks; loading/empty/error/denied states | IN-PROGRESS (scaffold only: Vite+React shell, health card with loading/ok/error states, lib helpers, 6 tests + build green; editors deferred; merged, branch `task/P1-E07-T01-studio-scaffold`) |
+| P1-E07-T01 | Table editor + SQL editor (read-only default on prod, row-count guard) + API docs | §6.10, DESIGN_SYSTEM §4/6 | P1-E03-T02 | Keyboard/a11y checks; loading/empty/error/denied states | IN-PROGRESS (Studio v1 core 2026-12-24: semantic light/dark design tokens, App Shell + skip link + landmarks, `Ctrl/Cmd+K` Command Palette, Simple/Developer mode glossary toggle, Table Editor with loading/empty/error/denied states + filter bounds, SQL Editor with production read-only default + missing-WHERE/destructive confirmation dialog, API Docs snippet generator, Security Advisors; 15/15 unit tests + Vite build + lint 0 errors green; live Data API backend wiring deferred) |
 | P1-E07-T02 | Auth users + logs/traces + usage views + onboarding sandbox | FR-OP-001/002, FR-OB-010/011 | P1-E07-T01 | Trace clickable from failed request | PLANNED |
 
 ## E08 — Launch gate (weeks 12–16)

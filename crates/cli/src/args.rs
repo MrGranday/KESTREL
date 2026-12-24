@@ -21,10 +21,22 @@ pub enum ShellKind {
 pub enum Command {
     Help,
     Version,
-    Init { dir: Option<String> },
-    Status { dir: Option<String> },
-    MigratePlan { dir: Option<String> },
-    Completions { shell: ShellKind },
+    Init {
+        dir: Option<String>,
+    },
+    Status {
+        dir: Option<String>,
+    },
+    MigratePlan {
+        dir: Option<String>,
+    },
+    MigrateDrift {
+        dir: Option<String>,
+        applied: Vec<u32>,
+    },
+    Completions {
+        shell: ShellKind,
+    },
     Login,
 }
 
@@ -108,16 +120,7 @@ pub fn parse(argv: &[String]) -> Result<Options, ParseError> {
         "status" => Command::Status {
             dir: single_dir(positionals)?,
         },
-        "migrate" => match positionals {
-            // Only `plan` exists: `apply`/others fail closed as unknown,
-            // never as stubs that pretend to migrate.
-            ["plan"] => Command::MigratePlan { dir: None },
-            ["plan", target] => Command::MigratePlan {
-                dir: Some((*target).to_string()),
-            },
-            [_verb] => return Err(ParseError::UnknownCommand),
-            _ => return Err(ParseError::BadArity),
-        },
+        "migrate" => parse_migrate(positionals)?,
         "completions" => match positionals {
             // Exactly one shell; missing/extra is arity (BadArity) while an
             // unrecognized shell is unknown — never a guess.
@@ -134,6 +137,68 @@ pub fn parse(argv: &[String]) -> Result<Options, ParseError> {
         _ => return Err(ParseError::UnknownCommand),
     };
     Ok(Options { json, command })
+}
+
+/// Parse `migrate <verb> ...`: `plan [dir]` and `drift [dir] --applied <v1,v2,...>`.
+fn parse_migrate(positionals: &[&str]) -> Result<Command, ParseError> {
+    match positionals {
+        ["plan"] => Ok(Command::MigratePlan { dir: None }),
+        ["plan", target] => Ok(Command::MigratePlan {
+            dir: Some((*target).to_string()),
+        }),
+        ["drift", rest @ ..] => parse_migrate_drift(rest),
+        [_verb] => Err(ParseError::UnknownCommand),
+        _ => Err(ParseError::BadArity),
+    }
+}
+
+fn parse_migrate_drift(rest: &[&str]) -> Result<Command, ParseError> {
+    let mut dir: Option<String> = None;
+    let mut applied_raw: Option<&str> = None;
+    let mut i = 0;
+    while i < rest.len() {
+        let tok = rest[i];
+        if tok == "--applied" {
+            let val = rest.get(i + 1).ok_or(ParseError::BadArity)?;
+            if applied_raw.is_some() {
+                return Err(ParseError::BadArity);
+            }
+            applied_raw = Some(*val);
+            i += 2;
+        } else if let Some(val) = tok.strip_prefix("--applied=") {
+            if applied_raw.is_some() {
+                return Err(ParseError::BadArity);
+            }
+            applied_raw = Some(val);
+            i += 1;
+        } else if tok.starts_with('-') || dir.is_some() {
+            return Err(ParseError::BadArity);
+        } else {
+            dir = Some(tok.to_string());
+            i += 1;
+        }
+    }
+    let raw = applied_raw.ok_or(ParseError::BadArity)?;
+    let applied = parse_applied_versions(raw)?;
+    Ok(Command::MigrateDrift { dir, applied })
+}
+
+fn parse_applied_versions(raw: &str) -> Result<Vec<u32>, ParseError> {
+    if raw.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut versions = Vec::new();
+    for part in raw.split(',') {
+        if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(ParseError::BadArity);
+        }
+        let v = part.parse::<u32>().map_err(|_| ParseError::BadArity)?;
+        versions.push(v);
+        if versions.len() > kestrel_migrate::MAX_MIGRATIONS {
+            return Err(ParseError::Usage);
+        }
+    }
+    Ok(versions)
 }
 
 /// Map a shell word to [`ShellKind`]; unknown words fail closed.
@@ -333,5 +398,43 @@ mod tests {
         let err = parse(&argv(&[hostile])).unwrap_err();
         assert_eq!(err, ParseError::UnknownCommand);
         assert!(!format!("{err}").contains("rm"));
+    }
+
+    #[test]
+    fn fr_dx_004__migrate_drift_parses_applied_and_rejects_bad_flags() {
+        assert_eq!(
+            parse(&argv(&[
+                "migrate",
+                "drift",
+                "db/migrations",
+                "--applied",
+                "1,2"
+            ])),
+            Ok(Options {
+                json: false,
+                command: Command::MigrateDrift {
+                    dir: Some("db/migrations".to_string()),
+                    applied: vec![1, 2],
+                },
+            })
+        );
+        assert_eq!(
+            parse(&argv(&["migrate", "drift", "--applied="])),
+            Ok(Options {
+                json: false,
+                command: Command::MigrateDrift {
+                    dir: None,
+                    applied: vec![],
+                },
+            })
+        );
+        assert_eq!(
+            parse(&argv(&["migrate", "drift"])),
+            Err(ParseError::BadArity)
+        );
+        assert_eq!(
+            parse(&argv(&["migrate", "drift", "--applied", "1,bad"])),
+            Err(ParseError::BadArity)
+        );
     }
 }

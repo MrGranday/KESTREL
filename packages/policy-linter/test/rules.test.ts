@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { PolicyLintError, lintPolicySet, lintSql } from "../src/rules.ts";
+import { PolicyLintError, lintMigrationSql, lintPolicySet, lintSql } from "../src/rules.ts";
 import type { RuleId } from "../src/rules.ts";
 
 function rulesOf(sql: string): RuleId[] {
@@ -392,5 +392,69 @@ await describe("leading-index rule (FR-DB-011)", async () => {
     ]) {
       assert.throws(() => lintPolicySet([{ ...base, indexes }]), PolicyLintError);
     }
+  });
+});
+
+await describe("FR-PS-001 static rules (grants, public buckets, RLS disabled)", async () => {
+  await it("flags_overly_broad_grants_and_accepts_scoped_grants", () => {
+    for (const sql of [
+      "GRANT ALL ON public.items TO authenticated;",
+      "GRANT SELECT ON TABLE public.items TO PUBLIC;",
+      "GRANT SELECT ON items TO anon;",
+      'GRANT EXECUTE ON FUNCTION "public"."do_work"() TO public;',
+    ]) {
+      assert.ok(rulesOf(sql).includes("overly-broad-grant"), sql);
+    }
+    for (const sql of [
+      "GRANT SELECT, INSERT ON public.items TO authenticated;",
+      "REVOKE ALL ON public.items FROM PUBLIC;",
+      "SELECT 'GRANT ALL ON items TO PUBLIC';",
+    ]) {
+      assert.ok(!rulesOf(sql).includes("overly-broad-grant"), sql);
+    }
+  });
+
+  await it("flags_public_storage_buckets_and_accepts_private_ones", () => {
+    for (const sql of [
+      "INSERT INTO storage.buckets (id, name, public) VALUES ('avatars', 'avatars', true);",
+      "UPDATE storage.buckets SET public = TRUE WHERE id = 'avatars';",
+      "INSERT INTO \"storage\".\"buckets\" (id, public) VALUES ('a', false), ('b', true);",
+    ]) {
+      assert.ok(rulesOf(sql).includes("public-bucket"), sql);
+    }
+    for (const sql of [
+      "INSERT INTO storage.buckets (id, name, public) VALUES ('avatars', 'avatars', false);",
+      "UPDATE storage.buckets SET public = false WHERE id = 'avatars';",
+      "UPDATE storage.buckets SET name = 'public = true' WHERE id = 'avatars';",
+    ]) {
+      assert.ok(!rulesOf(sql).includes("public-bucket"), sql);
+    }
+  });
+
+  await it("flags_rls_disabled_on_alter_and_missing_enable_in_migrations", () => {
+    assert.ok(
+      rulesOf("ALTER TABLE public.items DISABLE ROW LEVEL SECURITY;").includes("rls-disabled"),
+    );
+
+    const missingEnable = `
+      CREATE TABLE public.items (id uuid primary key);
+      CREATE TABLE notes (id uuid primary key);
+    `;
+    const missingFindings = lintMigrationSql(missingEnable).filter(
+      (f) => f.rule === "rls-disabled",
+    );
+    assert.equal(missingFindings.length, 2);
+    assert.ok(missingFindings.some((f) => f.table === "public.items"));
+    assert.ok(missingFindings.some((f) => f.table === "public.notes"));
+
+    const securedMigration = `
+      CREATE TABLE IF NOT EXISTS public.items (id uuid primary key);
+      ALTER TABLE items ENABLE ROW LEVEL SECURITY;
+      CREATE POLICY items_owner ON public.items FOR SELECT TO authenticated USING (id = (select auth.uid()));
+      CREATE TEMP TABLE scratch (x int);
+      CREATE TABLE internal.audit (id uuid);
+      CREATE FUNCTION public.ping() RETURNS text LANGUAGE sql SECURITY DEFINER SET search_path = '' AS $$ SELECT 'ok; CREATE TABLE leak (id int);'; $$;
+    `;
+    assert.deepEqual(lintMigrationSql(securedMigration), []);
   });
 });

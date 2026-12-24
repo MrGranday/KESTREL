@@ -46,6 +46,10 @@ pub const MAX_LIMIT: u64 = 1000;
 /// (64 × 1000 = 64 000) stays under Postgres' 65 535 bind-parameter limit, so
 /// a maximal batch is always executable.
 pub const MAX_BULK_ROWS: usize = 1000;
+/// Max positional parameters for an RPC call.
+pub const MAX_RPC_PARAMS: usize = 32;
+/// Max per-statement timeout (ms) for Data API transactions (30 s cap).
+pub const MAX_STATEMENT_TIMEOUT_MS: u32 = 30_000;
 
 /// Planner failure. Unit variants only: errors physically cannot contain
 /// caller values, so they are safe to log (SEC-LOG-01, SEC-CODE-08).
@@ -88,6 +92,12 @@ pub enum PlanError {
     DuplicateColumn,
     /// Bulk `INSERT` row count outside `1..=[`MAX_BULK_ROWS`]`.
     BadBulkRows,
+    /// Function is not in the caller's RPC allow-list.
+    UnknownFunction,
+    /// RPC parameter count exceeds [`MAX_RPC_PARAMS`].
+    BadParamCount,
+    /// Statement timeout outside `1..=[`MAX_STATEMENT_TIMEOUT_MS`]`.
+    BadTimeout,
 }
 
 /// Planned query. `sql` carries one `$n` placeholder per [`Filter`]
@@ -944,6 +954,90 @@ pub fn plan_upsert(
     Ok(PlannedQuery {
         sql,
         param_count: columns.len(),
+    })
+}
+
+/// Allow-listed stored functions in the `public` schema for [`plan_rpc`].
+#[derive(Debug, Clone, Copy)]
+pub struct RpcSchema<'a> {
+    pub functions: &'a [&'a str],
+}
+
+/// Plan a parameterised stored-function call (`FR-API-002` / `FR-API-003`).
+///
+/// Only functions present in `schema.functions` and passing
+/// [`is_safe_identifier`] are accepted. Arguments are bound positionally as
+/// `$1..$n` (never interpolated); `param_count` is capped at [`MAX_RPC_PARAMS`].
+pub fn plan_rpc(
+    function: &str,
+    param_count: usize,
+    returns_set: bool,
+    schema: &RpcSchema<'_>,
+) -> Result<PlannedQuery, PlanError> {
+    if !is_safe_identifier(function) {
+        return Err(PlanError::BadIdentifier);
+    }
+    if !schema.functions.contains(&function) {
+        return Err(PlanError::UnknownFunction);
+    }
+    if param_count > MAX_RPC_PARAMS {
+        return Err(PlanError::BadParamCount);
+    }
+    let mut sql = String::new();
+    if returns_set {
+        sql.push_str("SELECT * FROM \"public\".\"");
+    } else {
+        sql.push_str("SELECT \"public\".\"");
+    }
+    sql.push_str(function);
+    sql.push_str("\"(");
+    for idx in 1..=param_count {
+        if idx > 1 {
+            sql.push_str(", ");
+        }
+        sql.push('$');
+        sql.push_str(&idx.to_string());
+    }
+    sql.push(')');
+    Ok(PlannedQuery { sql, param_count })
+}
+
+/// Postgres database roles used for Data API request execution (`ARCHITECTURE.md` §7/§8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DbRole {
+    Anon,
+    Authenticated,
+    ServiceRole,
+}
+
+/// Transaction-local RLS execution preamble (`FR-DB-002`, `FR-DB-003`).
+///
+/// Every statement is transaction-scoped (`SET LOCAL` / `set_config(..., true)`)
+/// so pooled connections never leak role or JWT claims across requests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RlsPreamble {
+    pub set_role_sql: &'static str,
+    pub set_claims_sql: &'static str,
+    pub set_timeout_sql: String,
+}
+
+/// Build the transaction-local RLS preamble for a Data API request.
+pub fn plan_rls_preamble(
+    role: DbRole,
+    statement_timeout_ms: u32,
+) -> Result<RlsPreamble, PlanError> {
+    if statement_timeout_ms == 0 || statement_timeout_ms > MAX_STATEMENT_TIMEOUT_MS {
+        return Err(PlanError::BadTimeout);
+    }
+    let set_role_sql = match role {
+        DbRole::Anon => "SET LOCAL ROLE anon",
+        DbRole::Authenticated => "SET LOCAL ROLE authenticated",
+        DbRole::ServiceRole => "SET LOCAL ROLE service_role",
+    };
+    Ok(RlsPreamble {
+        set_role_sql,
+        set_claims_sql: "SELECT set_config('request.jwt.claims', $1, true)",
+        set_timeout_sql: format!("SET LOCAL statement_timeout = {statement_timeout_ms}"),
     })
 }
 
@@ -2806,5 +2900,70 @@ mod tests {
         let rendered = format!("{err:?}");
         assert!(!rendered.contains("DROP"), "{rendered}");
         assert!(!rendered.contains(hostile), "{rendered}");
+    }
+
+    #[test]
+    fn fr_api_002__rpc_scalar_and_set_returning_exact_sql() {
+        let rpc_schema = RpcSchema {
+            functions: &["get_profile", "ping"],
+        };
+        let scalar = plan_rpc("ping", 0, false, &rpc_schema).unwrap();
+        assert_eq!(scalar.sql, "SELECT \"public\".\"ping\"()");
+        assert_eq!(scalar.param_count, 0);
+
+        let set_ret = plan_rpc("get_profile", 2, true, &rpc_schema).unwrap();
+        assert_eq!(
+            set_ret.sql,
+            "SELECT * FROM \"public\".\"get_profile\"($1, $2)"
+        );
+        assert_eq!(set_ret.param_count, 2);
+    }
+
+    #[test]
+    fn sec_code_01__rpc_rejects_unknown_hostile_and_over_bounded_calls() {
+        let rpc_schema = RpcSchema {
+            functions: &["get_profile"],
+        };
+        assert_eq!(
+            plan_rpc("delete_all", 0, false, &rpc_schema),
+            Err(PlanError::UnknownFunction)
+        );
+        for hostile in ["", "GetProfile", "get_profile()", "a; DROP TABLE users--"] {
+            assert_eq!(
+                plan_rpc(hostile, 0, false, &rpc_schema),
+                Err(PlanError::BadIdentifier),
+                "{hostile}"
+            );
+        }
+        assert_eq!(
+            plan_rpc("get_profile", MAX_RPC_PARAMS + 1, true, &rpc_schema),
+            Err(PlanError::BadParamCount)
+        );
+    }
+
+    #[test]
+    fn fr_db_003__rls_preamble_is_transaction_local_and_bounded() {
+        let anon = plan_rls_preamble(DbRole::Anon, 5000).unwrap();
+        assert_eq!(anon.set_role_sql, "SET LOCAL ROLE anon");
+        assert_eq!(
+            anon.set_claims_sql,
+            "SELECT set_config('request.jwt.claims', $1, true)"
+        );
+        assert_eq!(anon.set_timeout_sql, "SET LOCAL statement_timeout = 5000");
+
+        let auth = plan_rls_preamble(DbRole::Authenticated, 1).unwrap();
+        assert_eq!(auth.set_role_sql, "SET LOCAL ROLE authenticated");
+
+        let svc = plan_rls_preamble(DbRole::ServiceRole, MAX_STATEMENT_TIMEOUT_MS).unwrap();
+        assert_eq!(svc.set_role_sql, "SET LOCAL ROLE service_role");
+
+        assert_eq!(
+            plan_rls_preamble(DbRole::Anon, 0),
+            Err(PlanError::BadTimeout)
+        );
+        assert_eq!(
+            plan_rls_preamble(DbRole::Anon, MAX_STATEMENT_TIMEOUT_MS + 1),
+            Err(PlanError::BadTimeout)
+        );
     }
 }

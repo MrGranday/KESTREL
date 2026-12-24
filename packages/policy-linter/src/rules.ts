@@ -31,7 +31,7 @@
  */
 
 import { parseSource, stripComments, tokenize } from "./parse.ts";
-import type { ParsedFunction, ParsedPolicy, ParsedView } from "./parse.ts";
+import type { ParsedFunction, ParsedPolicy, ParsedView, Token } from "./parse.ts";
 
 const MAX_STATEMENT_LENGTH = 1_048_576;
 const MAX_DEFS = 1000;
@@ -50,7 +50,10 @@ export type RuleId =
   | "unwrapped-helper"
   | "missing-leading-index"
   | "security-definer-without-search-path"
-  | "view-without-security-invoker";
+  | "view-without-security-invoker"
+  | "rls-disabled"
+  | "overly-broad-grant"
+  | "public-bucket";
 
 export type Severity = "error" | "warning";
 
@@ -699,6 +702,294 @@ function lintParsedFunction(parsed: ParsedFunction): Finding[] {
 }
 
 /**
+ * Unquote an identifier token (`"Foo"` -> `Foo`, `public` -> `public`) and
+ * lowercase for case-insensitive Postgres unquoted comparison.
+ */
+function normalizeIdent(token: Token): string {
+  return token.text.toLowerCase();
+}
+
+/**
+ * Read a possibly schema-qualified table name (`public.items` or `items`)
+ * starting at `start` in `tokens`. Returns `{ schema, name, next }` or null.
+ */
+function readQualifiedName(
+  tokens: readonly Token[],
+  start: number,
+): { readonly schema: string | null; readonly name: string; readonly next: number } | null {
+  const first = tokens.at(start);
+  if (first === undefined || (first.kind !== "word" && first.kind !== "quoted")) {
+    return null;
+  }
+  const second = tokens.at(start + 1);
+  const third = tokens.at(start + 2);
+  if (
+    second?.kind === "punct" &&
+    second.text === "." &&
+    third !== undefined &&
+    (third.kind === "word" || third.kind === "quoted")
+  ) {
+    return {
+      schema: normalizeIdent(first),
+      name: normalizeIdent(third),
+      next: start + 3,
+    };
+  }
+  return {
+    schema: null,
+    name: normalizeIdent(first),
+    next: start + 1,
+  };
+}
+
+/** True if `schema` is an exposed schema (unqualified defaults to `public`). */
+function isExposedSchema(schema: string | null): boolean {
+  return schema === null || schema === "public";
+}
+
+function lintGrantTokens(tokens: readonly Token[]): Finding[] {
+  if (tokens.at(0)?.kind !== "word" || tokens.at(0)?.text.toLowerCase() !== "grant") {
+    return [];
+  }
+  const findings: Finding[] = [];
+  const second = tokens.at(1);
+  const grantAll = second?.kind === "word" && second.text.toLowerCase() === "all";
+  let toIndex = -1;
+  let onObject: string | undefined;
+  for (let i = 1; i < tokens.length; i++) {
+    const tok = tokens.at(i);
+    if (tok?.kind !== "word") {
+      continue;
+    }
+    const lower = tok.text.toLowerCase();
+    if (lower === "on" && onObject === undefined) {
+      let cursor = i + 1;
+      const kw = tokens.at(cursor);
+      if (
+        kw?.kind === "word" &&
+        ["table", "function", "sequence", "schema", "database"].includes(kw.text.toLowerCase())
+      ) {
+        cursor++;
+      }
+      const qn = readQualifiedName(tokens, cursor);
+      if (qn !== null) {
+        onObject = qn.schema !== null ? `${qn.schema}.${qn.name}` : qn.name;
+      }
+    }
+    if (lower === "to") {
+      toIndex = i;
+      break;
+    }
+  }
+  const grantees: string[] = [];
+  if (toIndex !== -1) {
+    for (let i = toIndex + 1; i < tokens.length; i++) {
+      const tok = tokens.at(i);
+      if (tok === undefined) {
+        break;
+      }
+      if (tok.kind === "word" && tok.text.toLowerCase() === "with") {
+        break;
+      }
+      if (tok.kind === "word" || tok.kind === "quoted") {
+        grantees.push(normalizeIdent(tok));
+      }
+    }
+  }
+  const broadGrantee = grantees.find((g) => g === "public" || g === "anon");
+  if (grantAll || broadGrantee !== undefined) {
+    const reason =
+      broadGrantee !== undefined
+        ? `GRANT to ${broadGrantee} exposes database objects broadly`
+        : "GRANT ALL grants excessive privileges";
+    findings.push({
+      rule: "overly-broad-grant",
+      severity: "error",
+      message: `${reason}; grant only explicit least-privilege permissions to named roles (SEC-AUTHZ-03).`,
+      ...(onObject !== undefined ? { table: onObject } : {}),
+    });
+  }
+  return findings;
+}
+
+function lintPublicBucketTokens(tokens: readonly Token[]): Finding[] {
+  const first = tokens.at(0);
+  if (first?.kind !== "word") {
+    return [];
+  }
+  const head = first.text.toLowerCase();
+  if (head === "update") {
+    const qn = readQualifiedName(tokens, 1);
+    if (qn?.schema !== "storage" || qn.name !== "buckets") {
+      return [];
+    }
+    for (let i = qn.next; i + 2 < tokens.length; i++) {
+      const col = tokens.at(i);
+      const eq = tokens.at(i + 1);
+      const val = tokens.at(i + 2);
+      if (
+        (col?.kind === "word" || col?.kind === "quoted") &&
+        normalizeIdent(col) === "public" &&
+        eq?.kind === "punct" &&
+        eq.text === "=" &&
+        val?.kind === "word" &&
+        val.text.toLowerCase() === "true"
+      ) {
+        return [
+          {
+            rule: "public-bucket",
+            severity: "error",
+            message:
+              "Storage bucket created/updated with public = true; buckets must be private by default with signed URLs (FR-PS-001).",
+            table: "storage.buckets",
+          },
+        ];
+      }
+    }
+    return [];
+  }
+  if (
+    head === "insert" &&
+    tokens.at(1)?.kind === "word" &&
+    tokens.at(1)?.text.toLowerCase() === "into"
+  ) {
+    const qn = readQualifiedName(tokens, 2);
+    if (qn?.schema !== "storage" || qn.name !== "buckets") {
+      return [];
+    }
+    let idx = qn.next;
+    let publicColPos = -1;
+    if (tokens.at(idx)?.kind === "punct" && tokens.at(idx)?.text === "(") {
+      idx++;
+      let colPos = 0;
+      while (idx < tokens.length) {
+        const tok = tokens.at(idx);
+        if (tok === undefined || (tok.kind === "punct" && tok.text === ")")) {
+          idx++;
+          break;
+        }
+        if (tok.kind === "punct" && tok.text === ",") {
+          colPos++;
+        } else if (
+          (tok.kind === "word" || tok.kind === "quoted") &&
+          normalizeIdent(tok) === "public"
+        ) {
+          publicColPos = colPos;
+        }
+        idx++;
+      }
+    }
+    if (publicColPos === -1) {
+      return [];
+    }
+    while (idx < tokens.length) {
+      const tok = tokens.at(idx);
+      if (tok?.kind === "word" && tok.text.toLowerCase() === "values") {
+        idx++;
+        break;
+      }
+      idx++;
+    }
+    // Scan each VALUES tuple at depth 1.
+    while (idx < tokens.length) {
+      const open = tokens.at(idx);
+      if (open?.kind !== "punct" || open.text !== "(") {
+        idx++;
+        continue;
+      }
+      idx++;
+      let depth = 1;
+      let valPos = 0;
+      while (idx < tokens.length && depth > 0) {
+        const tok = tokens.at(idx);
+        if (tok === undefined) {
+          break;
+        }
+        if (tok.kind === "punct" && tok.text === "(") {
+          depth++;
+        } else if (tok.kind === "punct" && tok.text === ")") {
+          depth--;
+          if (depth === 0) {
+            idx++;
+            break;
+          }
+        } else if (depth === 1 && tok.kind === "punct" && tok.text === ",") {
+          valPos++;
+        } else if (
+          depth === 1 &&
+          valPos === publicColPos &&
+          tok.kind === "word" &&
+          tok.text.toLowerCase() === "true"
+        ) {
+          return [
+            {
+              rule: "public-bucket",
+              severity: "error",
+              message:
+                "Storage bucket created/updated with public = true; buckets must be private by default with signed URLs (FR-PS-001).",
+              table: "storage.buckets",
+            },
+          ];
+        }
+        idx++;
+      }
+    }
+  }
+  return [];
+}
+
+function lintRlsToggleTokens(tokens: readonly Token[]): Finding[] {
+  if (
+    tokens.at(0)?.kind !== "word" ||
+    tokens.at(0)?.text.toLowerCase() !== "alter" ||
+    tokens.at(1)?.kind !== "word" ||
+    tokens.at(1)?.text.toLowerCase() !== "table"
+  ) {
+    return [];
+  }
+  let idx = 2;
+  if (
+    tokens.at(idx)?.kind === "word" &&
+    tokens.at(idx)?.text.toLowerCase() === "if" &&
+    tokens.at(idx + 1)?.kind === "word" &&
+    tokens.at(idx + 1)?.text.toLowerCase() === "exists"
+  ) {
+    idx += 2;
+  }
+  const qn = readQualifiedName(tokens, idx);
+  if (qn === null) {
+    return [];
+  }
+  const tableName = qn.schema !== null ? `${qn.schema}.${qn.name}` : qn.name;
+  for (let i = qn.next; i + 3 < tokens.length; i++) {
+    const t0 = tokens.at(i);
+    const t1 = tokens.at(i + 1);
+    const t2 = tokens.at(i + 2);
+    const t3 = tokens.at(i + 3);
+    if (
+      t0?.kind === "word" &&
+      t0.text.toLowerCase() === "disable" &&
+      t1?.kind === "word" &&
+      t1.text.toLowerCase() === "row" &&
+      t2?.kind === "word" &&
+      t2.text.toLowerCase() === "level" &&
+      t3?.kind === "word" &&
+      t3.text.toLowerCase() === "security"
+    ) {
+      return [
+        {
+          rule: "rls-disabled",
+          severity: "error",
+          message: `Table ${tableName} disables Row Level Security; exposed tables must keep RLS enabled (FR-PS-001, FR-SD-001).`,
+          table: tableName,
+        },
+      ];
+    }
+  }
+  return [];
+}
+
+/**
  * Lint one SQL statement. Returns findings (possibly empty — see the
  * header note on what empty does and does not mean).
  */
@@ -723,10 +1014,163 @@ export function lintSql(value: unknown): Finding[] {
     const security = unparsedFunctionSecurity(statement);
     return functionFindings(security.securityDefiner, security.searchPath);
   }
-  if (!isCreatePolicy(statement)) {
+  if (isCreatePolicy(statement)) {
+    return lintPolicyStatement(statement, null);
+  }
+  const tokens = tokenize(statement);
+  if (tokens === null) {
     return [];
   }
-  return lintPolicyStatement(statement, null);
+  return [
+    ...lintGrantTokens(tokens),
+    ...lintPublicBucketTokens(tokens),
+    ...lintRlsToggleTokens(tokens),
+  ];
+}
+
+/** Split a SQL migration script at top-level `;` tokens (string/dollar-quote safe). */
+function splitStatements(sql: string): string[] {
+  const tokens = tokenize(sql);
+  if (tokens === null) {
+    const trimmed = sql.trim();
+    return trimmed.length > 0 ? [trimmed] : [];
+  }
+  const statements: string[] = [];
+  let start = 0;
+  for (const tok of tokens) {
+    if (tok.kind === "punct" && tok.text === ";") {
+      const slice = sql.slice(start, tok.end).trim();
+      if (slice.length > 0) {
+        statements.push(slice);
+      }
+      start = tok.end;
+    }
+  }
+  const tail = sql.slice(start).trim();
+  if (tail.length > 0) {
+    statements.push(tail);
+  }
+  return statements;
+}
+
+function createdExposedTable(tokens: readonly Token[]): string | null {
+  if (tokens.at(0)?.kind !== "word" || tokens.at(0)?.text.toLowerCase() !== "create") {
+    return null;
+  }
+  let idx = 1;
+  const second = tokens.at(idx)?.text.toLowerCase();
+  if (second === "temp" || second === "temporary" || second === "unlogged") {
+    if (second === "temp" || second === "temporary") {
+      return null;
+    }
+    idx++;
+  }
+  if (tokens.at(idx)?.kind !== "word" || tokens.at(idx)?.text.toLowerCase() !== "table") {
+    return null;
+  }
+  idx++;
+  if (
+    tokens.at(idx)?.kind === "word" &&
+    tokens.at(idx)?.text.toLowerCase() === "if" &&
+    tokens.at(idx + 1)?.kind === "word" &&
+    tokens.at(idx + 1)?.text.toLowerCase() === "not" &&
+    tokens.at(idx + 2)?.kind === "word" &&
+    tokens.at(idx + 2)?.text.toLowerCase() === "exists"
+  ) {
+    idx += 3;
+  }
+  const qn = readQualifiedName(tokens, idx);
+  if (qn === null || !isExposedSchema(qn.schema)) {
+    return null;
+  }
+  return `${qn.schema ?? "public"}.${qn.name}`;
+}
+
+function enabledRlsTable(tokens: readonly Token[]): string | null {
+  if (
+    tokens.at(0)?.kind !== "word" ||
+    tokens.at(0)?.text.toLowerCase() !== "alter" ||
+    tokens.at(1)?.kind !== "word" ||
+    tokens.at(1)?.text.toLowerCase() !== "table"
+  ) {
+    return null;
+  }
+  let idx = 2;
+  if (
+    tokens.at(idx)?.kind === "word" &&
+    tokens.at(idx)?.text.toLowerCase() === "if" &&
+    tokens.at(idx + 1)?.kind === "word" &&
+    tokens.at(idx + 1)?.text.toLowerCase() === "exists"
+  ) {
+    idx += 2;
+  }
+  const qn = readQualifiedName(tokens, idx);
+  if (qn === null || !isExposedSchema(qn.schema)) {
+    return null;
+  }
+  for (let i = qn.next; i + 3 < tokens.length; i++) {
+    const t0 = tokens.at(i);
+    const t1 = tokens.at(i + 1);
+    const t2 = tokens.at(i + 2);
+    const t3 = tokens.at(i + 3);
+    if (
+      t0?.kind === "word" &&
+      t0.text.toLowerCase() === "enable" &&
+      t1?.kind === "word" &&
+      t1.text.toLowerCase() === "row" &&
+      t2?.kind === "word" &&
+      t2.text.toLowerCase() === "level" &&
+      t3?.kind === "word" &&
+      t3.text.toLowerCase() === "security"
+    ) {
+      return `${qn.schema ?? "public"}.${qn.name}`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Lint a multi-statement SQL migration script (FR-PS-001). Runs `lintSql` on
+ * every statement and additionally checks that every `CREATE TABLE` in an
+ * exposed schema (`public` or unqualified) enables Row Level Security in the
+ * same migration script.
+ */
+export function lintMigrationSql(value: unknown): Finding[] {
+  const sql = checkStatement(value);
+  const statements = splitStatements(sql);
+  const findings: Finding[] = [];
+  const createdTables = new Set<string>();
+  const rlsEnabledTables = new Set<string>();
+
+  for (const stmt of statements) {
+    const tokens = tokenize(stmt);
+    if (tokens !== null) {
+      const created = createdExposedTable(tokens);
+      if (created !== null) {
+        createdTables.add(created);
+      }
+      const enabled = enabledRlsTable(tokens);
+      if (enabled !== null) {
+        rlsEnabledTables.add(enabled);
+      }
+    }
+    for (const finding of lintSql(stmt)) {
+      findings.push(finding);
+    }
+  }
+
+  for (const table of createdTables) {
+    if (!rlsEnabledTables.has(table)) {
+      findings.push({
+        rule: "rls-disabled",
+        severity: "error",
+        message: `Table ${table} is created in an exposed schema without ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY (FR-PS-001, FR-SD-001).`,
+        table,
+      });
+    }
+  }
+
+  return findings;
 }
 
 function checkIndexDef(value: unknown): IndexDef {

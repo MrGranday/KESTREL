@@ -317,6 +317,54 @@ pub fn migrate_plan_at(path: &Path) -> Result<PlanReport, CliError> {
     })
 }
 
+/// Drift report returned by `kestrel migrate drift`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DriftReport {
+    pub pending: Vec<u32>,
+    pub unknown: Vec<u32>,
+    pub out_of_order: Vec<u32>,
+    pub is_synced: bool,
+}
+
+/// Check migration drift in `dir` against `applied` versions (FR-DX-004).
+pub fn migrate_drift(dir: &Option<String>, applied: &[u32]) -> Result<DriftReport, CliError> {
+    let dir = resolve_migrate_dir(dir)?;
+    migrate_drift_at(&dir, applied)
+}
+
+/// `migrate drift` core over an explicit path (tests use scratch dirs).
+pub fn migrate_drift_at(path: &Path, applied: &[u32]) -> Result<DriftReport, CliError> {
+    let entries = std::fs::read_dir(path).map_err(|_| CliError::Io)?;
+    let mut names: Vec<String> = Vec::new();
+    let mut skipped = 0usize;
+    for entry in entries {
+        let entry = entry.map_err(|_| CliError::Io)?;
+        if names.len() + skipped >= MAX_MIGRATION_FILES {
+            return Err(CliError::Migrate);
+        }
+        let name = entry.file_name();
+        let Some(text) = name.to_str() else {
+            return Err(CliError::Migrate);
+        };
+        if text.ends_with(".sql") {
+            names.push(text.to_string());
+        } else {
+            skipped += 1;
+        }
+    }
+    names.sort();
+    let borrowed: Vec<&str> = names.iter().map(String::as_str).collect();
+    let manifest = kestrel_migrate::validate_manifest(&borrowed).map_err(|_| CliError::Migrate)?;
+    let drift = kestrel_migrate::diff_applied(&manifest, applied).map_err(|_| CliError::Migrate)?;
+    let is_synced = drift.is_synced();
+    Ok(DriftReport {
+        pending: drift.pending,
+        unknown: drift.unknown,
+        out_of_order: drift.out_of_order,
+        is_synced,
+    })
+}
+
 /// Migration directories are cwd-scoped multi-segment relative paths:
 /// separators allowed, `..` and absolute paths rejected (fail closed).
 /// Note: a leading `/` is rejected explicitly — Rust's `is_absolute` does
@@ -588,5 +636,24 @@ mod tests {
         }
         // Nested relative paths are the legitimate case.
         assert!(resolve_migrate_dir(&Some("db/migrations".to_string())).is_ok());
+    }
+
+    #[test]
+    fn fr_dx_004__migrate_drift_detects_pending_and_unknown_versions() {
+        let base = scratch("drift");
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(base.join("0001_init.sql"), "CREATE TABLE t (id int);").unwrap();
+        std::fs::write(base.join("0002_items.sql"), "CREATE TABLE items (id int);").unwrap();
+
+        let synced = migrate_drift_at(&base, &[1, 2]).expect("synced");
+        assert!(synced.is_synced);
+        assert!(synced.pending.is_empty());
+        assert!(synced.unknown.is_empty());
+
+        let drifted = migrate_drift_at(&base, &[1, 99]).expect("drifted");
+        assert!(!drifted.is_synced);
+        assert_eq!(drifted.pending, vec![2]);
+        assert_eq!(drifted.unknown, vec![99]);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

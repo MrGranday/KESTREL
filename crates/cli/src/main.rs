@@ -50,6 +50,9 @@ fn run(options: args::Options) -> i32 {
         args::Command::Init { dir } => commands::init(&dir).map(Outcome::Report),
         args::Command::Status { dir } => commands::status(&dir).map(Outcome::Report),
         args::Command::MigratePlan { dir } => commands::migrate_plan(&dir).map(Outcome::Plan),
+        args::Command::MigrateDrift { dir, applied } => {
+            commands::migrate_drift(&dir, &applied).map(Outcome::Drift)
+        }
         args::Command::Login => commands::login().map(Outcome::Login),
     };
     match outcome {
@@ -59,6 +62,10 @@ fn run(options: args::Options) -> i32 {
         }
         Ok(Outcome::Plan(plan)) => {
             print_plan(&plan, options.json);
+            0
+        }
+        Ok(Outcome::Drift(drift)) => {
+            print_drift(&drift, options.json);
             0
         }
         Ok(Outcome::Login(outcome)) => {
@@ -78,13 +85,14 @@ fn run(options: args::Options) -> i32 {
 enum Outcome {
     Report(commands::Report),
     Plan(commands::PlanReport),
+    Drift(commands::DriftReport),
     Login(login::LoginOutcome),
 }
 
 fn print_help(json: bool) {
     if json {
         println!(
-            "{{\"ok\":true,\"commands\":[\"init\",\"status\",\"login\",\"migrate plan\",\"completions\"],\"flags\":[\"--json\",\"--help\",\"--version\"]}}"
+            "{{\"ok\":true,\"commands\":[\"init\",\"status\",\"login\",\"migrate plan\",\"migrate drift\",\"completions\"],\"flags\":[\"--json\",\"--help\",\"--version\"]}}"
         );
     } else {
         println!("kestrel — project CLI (scaffold)");
@@ -96,6 +104,7 @@ fn print_help(json: bool) {
         println!("  status [dir]          Show project status from kestrel.json");
         println!("  login                 Authenticate via the device flow");
         println!("  migrate plan [dir]    Dry-run migration manifest + risk report");
+        println!("  migrate drift [dir]   Compare manifest against --applied <v1,v2,...>");
         println!("  completions <shell>   Print shell completion (bash|zsh|fish|powershell)");
         println!();
         println!("Flags:");
@@ -124,6 +133,27 @@ fn print_report(report: &commands::Report, json: bool) {
     } else {
         println!("project: {}", report.project);
         println!("status: {}", report.detail);
+    }
+}
+
+fn print_drift(drift: &commands::DriftReport, json: bool) {
+    if json {
+        let fmt_list = |items: &[u32]| -> String {
+            let parts: Vec<String> = items.iter().map(u32::to_string).collect();
+            format!("[{}]", parts.join(","))
+        };
+        println!(
+            "{{\"ok\":true,\"is_synced\":{},\"pending\":{},\"unknown\":{},\"out_of_order\":{}}}",
+            drift.is_synced,
+            fmt_list(&drift.pending),
+            fmt_list(&drift.unknown),
+            fmt_list(&drift.out_of_order)
+        );
+    } else {
+        println!("synced: {}", drift.is_synced);
+        println!("pending: {:?}", drift.pending);
+        println!("unknown: {:?}", drift.unknown);
+        println!("out_of_order: {:?}", drift.out_of_order);
     }
 }
 

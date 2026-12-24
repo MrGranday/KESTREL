@@ -16,7 +16,7 @@ import {
   resolveRole,
 } from "../src/keys.ts";
 import type { ApiKeyKind } from "../src/keys.ts";
-import { parseKeyMaterial } from "../src/key-material.ts";
+import { hashApiKey, parseKeyMaterial } from "../src/key-material.ts";
 
 // Cross-language contract: the SAME fixture drives the TS and Rust
 // implementations (`crates/common/src/keys.rs`), so the two classifiers
@@ -123,6 +123,24 @@ await describe("control-plane api keys shared contract (FR-API-013/014)", async 
       checked += 1;
     }
     assert.ok(checked >= 10, "fixture missing material cases");
+  });
+
+  await it("fr_api_013__shared_contract_fixture_key_hash", () => {
+    let checked = 0;
+    for (const fields of cases("hash")) {
+      assert.equal(fields.length, 3, fields.join("\t"));
+      const input = expand(at(fields, 1));
+      let got: string;
+      try {
+        got = hashApiKey(input);
+      } catch (error) {
+        assert.ok(error instanceof ApiKeyError);
+        got = "ERROR";
+      }
+      assert.equal(got, at(fields, 2), `input=${JSON.stringify(input)}`);
+      checked += 1;
+    }
+    assert.ok(checked >= 4, "fixture missing hash cases");
   });
 
   await it("fr_api_013__apikey_header_name_is_published", () => {

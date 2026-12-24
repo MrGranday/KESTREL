@@ -49,3 +49,9 @@ material	0123456789abcdefghijklmnopqrstuv	ERROR
 material	SB_SECRET_ZYXWVUTSRQPONMLKJIHGFEDCBAzyxwvu	ERROR
 material	sb_publishable_	ERROR
 material	<EMPTY>	ERROR
+#
+# hash <input> <expected: sha256 lowercase hex of the full token, or ERROR>
+hash	sb_publishable_0123456789abcdefghijklmnopqrstuv	b763d5186e42360ef128cddb8ccc1c67419d5d34ef6eb97b1a2bfc4ac25b6d62
+hash	sb_secret_ZYXWVUTSRQPONMLKJIHGFEDCBAzyxwvu	8a80c8026997119f748c63a67df77c1a23dba2054b0bab8b1cbdfb6fb96d8fae
+hash	abc	ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+hash	<EMPTY>	ERROR

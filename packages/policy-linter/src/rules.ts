@@ -30,7 +30,7 @@
  * drive an index scan — SRS FR-DB-011).
  */
 
-import { parseSource, stripComments } from "./parse.ts";
+import { parseSource, stripComments, tokenize } from "./parse.ts";
 import type { ParsedPolicy, ParsedView } from "./parse.ts";
 
 const MAX_STATEMENT_LENGTH = 1_048_576;
@@ -42,6 +42,7 @@ const MAX_INDEX_IDENTIFIER_LENGTH = 63;
 export type RuleId =
   | "missing-to"
   | "for-all"
+  | "missing-with-check"
   | "update-without-select"
   | "null-unsafe-uid"
   | "user-metadata"
@@ -122,6 +123,27 @@ function forOperation(statement: string): string | null {
 
 function hasToClause(statement: string): boolean {
   return /\bto\s+(authenticated|anon|public|service_role|[a-z_][a-z0-9_]*)/i.test(statement);
+}
+
+/** Token-safe `WITH CHECK` detection for parser-unmodeled shapes. */
+function unparsedHasWithCheck(statement: string): boolean {
+  const tokens = tokenize(statement);
+  if (tokens === null) {
+    return false;
+  }
+  for (let i = 0; i + 1 < tokens.length; i++) {
+    const first = tokens.at(i);
+    const second = tokens.at(i + 1);
+    if (
+      first?.kind === "word" &&
+      second?.kind === "word" &&
+      first.text.toLowerCase() === "with" &&
+      second.text.toLowerCase() === "check"
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** True when every auth.uid() call is wrapped as `(select auth.uid())`. */
@@ -463,6 +485,18 @@ function lintPolicyStatement(statement: string, parsed: ParsedPolicy | null): Fi
       rule: "for-all",
       severity: "warning",
       message: "FOR ALL (or missing FOR) policy: write one policy per operation instead.",
+      table,
+    });
+  }
+  const writeOperation =
+    operation === null || operation === "all" || operation === "insert" || operation === "update";
+  const hasWithCheck = parsed !== null ? parsed.check !== null : unparsedHasWithCheck(statement);
+  if (writeOperation && !hasWithCheck) {
+    findings.push({
+      rule: "missing-with-check",
+      severity: "error",
+      message:
+        "Write policy has no WITH CHECK expression; add an explicit check defining which new or updated rows are accepted.",
       table,
     });
   }

@@ -121,6 +121,65 @@ await describe("policy linter corpus (FR-PS-009 subset)", async () => {
   });
 });
 
+await describe("missing-with-check rule (FR-PS-001 static rules)", async () => {
+  await it("flags_write_policies_without_check_and_ignores_reads", () => {
+    for (const sql of [
+      "CREATE POLICY p ON t FOR INSERT TO authenticated;",
+      "CREATE POLICY p ON t FOR INSERT TO authenticated USING (true);",
+      "CREATE POLICY p ON t FOR UPDATE TO authenticated USING (true);",
+      "CREATE POLICY p ON t TO authenticated USING (true);",
+    ]) {
+      assert.ok(rulesOf(sql).includes("missing-with-check"), sql);
+    }
+    for (const sql of [
+      "CREATE POLICY p ON t FOR SELECT TO authenticated USING (true);",
+      "CREATE POLICY p ON t FOR DELETE TO authenticated USING (true);",
+    ]) {
+      assert.ok(!rulesOf(sql).includes("missing-with-check"), sql);
+    }
+  });
+
+  await it("accepts_explicit_with_check_clauses", () => {
+    for (const sql of [
+      "CREATE POLICY p ON t FOR INSERT TO authenticated WITH CHECK (true);",
+      "CREATE POLICY p ON t FOR UPDATE TO authenticated USING (true) WITH CHECK (true);",
+      "CREATE POLICY p ON t FOR UPDATE TO authenticated WITH CHECK (true);",
+      "CREATE POLICY p ON t FOR ALL TO authenticated USING (true) WITH   CHECK (true);",
+    ]) {
+      assert.ok(!rulesOf(sql).includes("missing-with-check"), sql);
+    }
+  });
+
+  await it("ignores_comments_strings_and_policy_names", () => {
+    for (const sql of [
+      "CREATE POLICY p ON t FOR INSERT TO authenticated /* WITH CHECK (true) */;",
+      'CREATE POLICY "with check" ON t FOR INSERT TO authenticated USING (true);',
+      "CREATE POLICY p ON t FOR INSERT TO authenticated USING (note = 'WITH CHECK (true)');",
+    ]) {
+      assert.ok(rulesOf(sql).includes("missing-with-check"), sql);
+    }
+    assert.ok(
+      !rulesOf(
+        "CREATE POLICY p ON t FOR INSERT TO authenticated /* note */ WITH CHECK (owner = (select auth.uid()));",
+      ).includes("missing-with-check"),
+    );
+  });
+
+  await it("falls_back_token_safely_for_unmodeled_policy_shapes", () => {
+    assert.ok(
+      !rulesOf(
+        "CREATE POLICY p ON t AS PERMISSIVE FOR INSERT TO authenticated WITH CHECK (true);",
+      ).includes("missing-with-check"),
+    );
+    for (const sql of [
+      "CREATE POLICY p ON t AS PERMISSIVE FOR INSERT TO authenticated /* WITH CHECK (true) */;",
+      "CREATE POLICY p ON t AS PERMISSIVE FOR INSERT TO authenticated USING (note = 'WITH CHECK (true)');",
+    ]) {
+      assert.ok(rulesOf(sql).includes("missing-with-check"), sql);
+    }
+  });
+});
+
 await describe("leading-index rule (FR-DB-011)", async () => {
   const policy =
     "CREATE POLICY p ON docs FOR SELECT TO authenticated USING (owner_id = (select auth.uid()));";

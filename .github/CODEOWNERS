@@ -1,0 +1,19 @@
+# CODEOWNERS - default owners and security-critical paths.
+# Owners are requested automatically for matching files.
+# See GOVERNANCE.md for the role definitions.
+
+* @MrGranday
+
+# Security-critical paths require qualified human review.
+/crates/gateway/ @MrGranday
+/crates/data-api/ @MrGranday
+/crates/common/src/keys.rs @MrGranday
+/services/control-plane/src/keys.ts @MrGranday
+/services/control-plane/src/key-*.ts @MrGranday
+/services/control-plane/src/project-*.ts @MrGranday
+/services/control-plane/src/idempotency*.ts @MrGranday
+/db/ @MrGranday
+/docs/adr/ @MrGranday
+/infra/ @MrGranday
+/SECURITY.md @MrGranday
+/.github/workflows/ @MrGranday

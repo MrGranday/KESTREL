@@ -1,4 +1,4 @@
-﻿# MEMORY.md — Project Memory (read at every session start, update at every task end)
+# MEMORY.md — Project Memory (read at every session start, update at every task end)
 
 > Purpose: give the AI developer reliable, durable context across sessions so it does not re-guess, re-invent, or contradict earlier decisions.
 > Rule: write only **facts you verified** (with source + date), **decisions** (with reason), **gotchas**, and **open questions**. Never write guesses as facts.

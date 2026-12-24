@@ -164,6 +164,12 @@ struct Inbound<'a> {
     user_agent: Option<&'a str>,
 }
 
+/// Health endpoints are public and exempt from rate limiting (liveness must
+/// not depend on quota state), so the loop must not consume their tokens.
+fn is_health_path(path: &str) -> bool {
+    path == "/health" || path == "/healthz"
+}
+
 /// True when `path` belongs to a protected service namespace, using a path
 /// or query delimiter boundary (so `/rest/v1x` is not treated as `/rest/v1`).
 fn is_protected_path(path: &str) -> bool {
@@ -205,7 +211,7 @@ fn route_request(
         api_key,
         user_agent,
     } = inbound;
-    if path == "/health" || path == "/healthz" {
+    if is_health_path(path) {
         return ("200 OK", health_body(request_id), None);
     }
     if !rate_ok {
@@ -359,13 +365,18 @@ fn handle_stream(
     let host = header_value(&req, "host");
     let api_key = header_value(&req, "apikey");
     let user_agent = header_value(&req, "user-agent");
-    // Peer addresses that cannot be read share one fallback bucket:
-    // still bounded, never a bypass, never a global outage.
-    let peer = stream
-        .peer_addr()
-        .map(|addr| addr.ip().to_string())
-        .unwrap_or_else(|_| "unknown-peer".to_string());
-    let rate_ok = limiter.check(&peer, std::time::Instant::now());
+    // Health is exempt without touching the limiter; other callers consume
+    // one token. Peer addresses that cannot be read share one fallback
+    // bucket: still bounded, never a bypass, never a global outage.
+    let rate_ok = if is_health_path(path) {
+        true
+    } else {
+        let peer = stream
+            .peer_addr()
+            .map(|addr| addr.ip().to_string())
+            .unwrap_or_else(|_| "unknown-peer".to_string());
+        limiter.check(&peer, std::time::Instant::now())
+    };
     let (status, body, retry_after) = route_request(
         Inbound {
             path,
@@ -688,20 +699,29 @@ mod tests {
         assert!(body.contains("\"retryable\":false"), "{body}");
     }
 
-    /// Full round trip for one raw request with an injectable key cache.
-    fn roundtrip_with_auth(raw: &[u8], auth: &GatewayAuth) -> String {
+    /// Full round trip for one raw request with caller-owned limiter/auth.
+    fn roundtrip_with_limiter(
+        raw: &[u8],
+        limiter: &mut limits::Limiter,
+        auth: &GatewayAuth,
+    ) -> String {
         use std::io::{Read, Write};
         let (mut client, mut server) = loopback_pair();
         client
             .set_read_timeout(Some(std::time::Duration::from_secs(5)))
             .expect("client timeout");
         client.write_all(raw).expect("client write");
-        let mut limiter = test_limiter();
-        handle_stream(&mut server, &mut limiter, auth, READ_TIMEOUT).expect("serve");
+        handle_stream(&mut server, limiter, auth, READ_TIMEOUT).expect("serve");
         drop(server);
         let mut resp = Vec::new();
         client.read_to_end(&mut resp).expect("client read");
         String::from_utf8_lossy(&resp).into_owned()
+    }
+
+    /// Full round trip for one raw request with an injectable key cache.
+    fn roundtrip_with_auth(raw: &[u8], auth: &GatewayAuth) -> String {
+        let mut limiter = test_limiter();
+        roundtrip_with_limiter(raw, &mut limiter, auth)
     }
 
     /// Full round trip for one raw request: write, serve, close, read.
@@ -1078,6 +1098,29 @@ mod tests {
         );
         assert_eq!(status, "200 OK");
         assert_eq!(retry_after, None);
+    }
+
+    #[test]
+    fn sec_code_07__health_requests_do_not_consume_rate_limit_tokens() {
+        // Capacity 1: if any health request touched the limiter, the first
+        // non-health request would be denied instead of reaching routing.
+        let auth = empty_auth();
+        let mut limiter =
+            limits::Limiter::new(limits::LimitConfig::new(1, 1).expect("test limit config"));
+        for raw in [
+            b"GET /health HTTP/1.1\r\nHost: h\r\n\r\n".as_slice(),
+            b"GET /healthz HTTP/1.1\r\nHost: h\r\n\r\n".as_slice(),
+        ] {
+            let text = roundtrip_with_limiter(raw, &mut limiter, &auth);
+            assert!(text.contains("200 OK"), "{text}");
+        }
+        let text = roundtrip_with_limiter(
+            b"GET /v1/nope HTTP/1.1\r\nHost: h\r\n\r\n",
+            &mut limiter,
+            &auth,
+        );
+        assert!(text.contains("404 Not Found"), "{text}");
+        assert!(text.contains("gateway.not_found"), "{text}");
     }
 
     #[test]

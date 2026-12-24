@@ -276,9 +276,10 @@ fn main() {
     }
 }
 
-/// How long a client may take to send its request before the connection is
-/// closed (slowloris protection, SEC-CODE-07). Scaffold value; tuned by
-/// load validation later (SRS §12).
+/// How long a client has in total to send a complete request head before
+/// the connection is closed (slowloris protection, SEC-CODE-07). The budget
+/// is per request, not per read, so a trickle of bytes cannot extend it.
+/// Scaffold value; tuned by load validation later (SRS §12).
 const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// How long a stalled client gets for us to write the response before the
@@ -286,11 +287,11 @@ const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// scaffold value as [`READ_TIMEOUT`].
 const WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Hard cap on bytes read per request (SEC-CODE-07). A buffer filled
-/// without a header terminator means the headers alone exceed the cap →
-/// 413 `gateway.payload_too_large` (fail closed, no truncation guessing).
-/// Requests that fit but arrive in pieces are a known scaffold limitation
-/// (single read); the terminator rule only fires on a FULL buffer.
+/// Hard cap on accumulated request-head bytes per request (SEC-CODE-07).
+/// A buffer filled without a header terminator means the headers alone
+/// exceed the cap → 413 `gateway.payload_too_large` (fail closed, no
+/// truncation guessing). Fragmented reads are accumulated under one total
+/// deadline; a partial head followed by EOF is dropped without a response.
 const MAX_REQUEST_BYTES: usize = 8192;
 
 /// True when `buf` holds the end of the HTTP headers (`\r\n\r\n` or bare
@@ -300,28 +301,50 @@ fn is_headers_complete(buf: &[u8]) -> bool {
     buf.windows(4).any(|w| w == b"\r\n\r\n") || buf.windows(2).any(|w| w == b"\n\n")
 }
 
-/// Serve one connection: bounded read → route → respond → write.
+/// Serve one connection: bounded head read → route → respond → write.
+/// Reads accumulate across TCP segments until the header terminator arrives,
+/// EOF/timeout, or the cap is reached; only complete heads are parsed.
 /// Returns the I/O outcome so tests (and future metrics) can observe it.
-/// A `Ok(())` with zero bytes read means the client went away; the loop
-/// simply moves on (fail closed, never a panic, never a bypass).
+/// A `Ok(())` with zero bytes read (or EOF before a complete head) means the
+/// client went away; the loop simply moves on (fail closed, never a panic,
+/// never a bypass).
 fn handle_stream(
     stream: &mut std::net::TcpStream,
     limiter: &mut limits::Limiter,
     auth: &GatewayAuth,
     read_timeout: std::time::Duration,
 ) -> std::io::Result<()> {
-    stream.set_read_timeout(Some(read_timeout))?;
+    let deadline = std::time::Instant::now()
+        .checked_add(read_timeout)
+        .ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "read timeout too large")
+        })?;
     stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
     let mut buf = [0u8; MAX_REQUEST_BYTES];
-    let n = stream.read(&mut buf)?;
-    if n == 0 {
-        return Ok(());
+    let mut filled = 0usize;
+    loop {
+        if is_headers_complete(&buf[..filled]) || filled == MAX_REQUEST_BYTES {
+            break;
+        }
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "request head read timed out",
+            ));
+        }
+        stream.set_read_timeout(Some(remaining))?;
+        let n = stream.read(&mut buf[filled..])?;
+        if n == 0 {
+            return Ok(());
+        }
+        filled += n;
     }
-    let req = String::from_utf8_lossy(&buf[..n]);
+    let req = String::from_utf8_lossy(&buf[..filled]);
     let request_id = new_request_id();
-    // Full buffer with no header terminator: the headers alone exceed the
-    // cap. Reject explicitly (413) instead of parsing a truncated prefix.
-    if n == MAX_REQUEST_BYTES && !is_headers_complete(&buf[..n]) {
+    // Cap reached with no header terminator: reject explicitly (413) instead
+    // of parsing a truncated prefix.
+    if filled == MAX_REQUEST_BYTES && !is_headers_complete(&buf[..filled]) {
         let body = payload_too_large_body(&request_id);
         let resp = response_text("413 Payload Too Large", &body, &request_id, None);
         return stream.write_all(resp.as_bytes());
@@ -733,6 +756,91 @@ mod tests {
         let text = roundtrip(&flood);
         assert!(text.contains("413 Payload Too Large"), "{text}");
         assert!(text.contains("gateway.payload_too_large"), "{text}");
+    }
+
+    #[test]
+    fn sec_code_07__fragmented_request_head_is_accumulated_until_terminator() {
+        use std::io::{Read, Write};
+        let (mut client, mut server) = loopback_pair();
+        client
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .expect("client timeout");
+        // Send the first fragment before serving so the first read sees a
+        // partial request line; the rest arrives while the server is reading.
+        client.write_all(b"GET /he").expect("first fragment");
+        client.flush().expect("client flush");
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            client
+                .write_all(b"alth HTTP/1.1\r\nHost: h\r\n\r\n")
+                .expect("second fragment");
+            let mut resp = Vec::new();
+            client.read_to_end(&mut resp).expect("client read");
+            resp
+        });
+        let mut limiter = test_limiter();
+        let auth = empty_auth();
+        handle_stream(&mut server, &mut limiter, &auth, READ_TIMEOUT)
+            .expect("serve fragmented head");
+        drop(server);
+        let resp = writer.join().expect("writer join");
+        let text = String::from_utf8_lossy(&resp);
+        assert!(text.contains("200 OK"), "{text}");
+        assert!(text.contains("\"status\":\"ok\""), "{text}");
+    }
+
+    #[test]
+    fn sec_code_07__partial_head_then_eof_is_dropped_without_response() {
+        use std::io::Write;
+        let (mut client, mut server) = loopback_pair();
+        client
+            .write_all(b"GET /health HTTP/1.1\r\nHost: h\r\n")
+            .expect("partial head");
+        client
+            .shutdown(std::net::Shutdown::Write)
+            .expect("client shutdown write");
+        let mut limiter = test_limiter();
+        let auth = empty_auth();
+        let outcome = handle_stream(&mut server, &mut limiter, &auth, READ_TIMEOUT);
+        assert!(
+            outcome.is_ok(),
+            "partial EOF should end quietly: {outcome:?}"
+        );
+    }
+
+    #[test]
+    fn sec_code_07__fragmented_trickle_shares_one_total_deadline() {
+        use std::io::Write;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        let (mut client, mut server) = loopback_pair();
+        let done = Arc::new(AtomicBool::new(false));
+        let writer_done = Arc::clone(&done);
+        let writer = std::thread::spawn(move || {
+            for byte in b"GET /health HTTP/1.1\r\n" {
+                if client.write_all(&[*byte]).is_err() {
+                    break;
+                }
+                let _ = client.flush();
+                std::thread::sleep(std::time::Duration::from_millis(40));
+            }
+            writer_done.store(true, Ordering::SeqCst);
+        });
+        let mut limiter = test_limiter();
+        let auth = empty_auth();
+        let outcome = handle_stream(
+            &mut server,
+            &mut limiter,
+            &auth,
+            std::time::Duration::from_millis(120),
+        );
+        assert!(outcome.is_err(), "trickle must time out: {outcome:?}");
+        assert!(
+            !done.load(Ordering::SeqCst),
+            "total deadline must not reset on each fragment"
+        );
+        drop(server);
+        let _ = writer.join();
     }
 
     #[test]

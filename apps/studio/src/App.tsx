@@ -15,7 +15,7 @@ function apiBase(): URL {
 
 /**
  * Project home placeholder (P1-E07 scaffold): backend health card with the
- * loading / ok / error states DESIGN_SYSTEM.md §4 requires of every
+ * loading / ok / error states docs/standards/DESIGN_SYSTEM.md §4 requires of every
  * component. Real sections arrive per docs/phases/PHASE-1.md E07.
  */
 export function App(): React.JSX.Element {

@@ -11,7 +11,7 @@ import { parseProjectRef } from "../src/refs.ts";
 //
 // NOTE (reviewed): eslint-security flags the `token === "<TOKEN>"` sentinel
 // comparisons below as "possible timing attacks". False positive: these are
-// non-secret fixture literals. Rule stays ON (AGENT.md §8).
+// non-secret fixture literals. Rule stays ON (docs/agent/AGENT.md §8).
 
 function expand(token: string): string {
   if (token === "<EMPTY>") {

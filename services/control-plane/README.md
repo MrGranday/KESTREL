@@ -21,7 +21,7 @@ Typed at startup, fail-fast: `PORT` (1..65535, default 3001), `HOST` (default `1
 
 - Write bodies use allow-list JSON schemas with `additionalProperties: false`; unknown fields → `400 control.bad_request`. Header schemas stay open (other headers allowed).
 - Fastify AJV defaults are NOT fail-closed and are overridden in `src/app.ts` (verified against the installed `default-ajv-options.js`): `removeAdditional: true` would silently strip unknown fields, and `coerceTypes: 'array'` silently retypes scalars (e.g. `42` → `"42"`). Both are disabled — never rely on framework validation defaults without reading them.
-- `POST /v1/orgs` requires `Idempotency-Key` (ARCHITECTURE.md §9).
+- `POST /v1/orgs` requires `Idempotency-Key` (docs/architecture/ARCHITECTURE.md §9).
 - Errors are generic (`Invalid request.` / `Internal error.`); AJV/Fastify internals never leak (tested). No stack traces, SQL, or hosts in responses.
 - `x-request-id`: caller value used only if allow-listed (`[A-Za-z0-9_-]{1,128}`), else minted. Always returned.
 - Bounds: 1 MiB bodies, 10 s connections, 8 s requests. Logger OFF until the ADR-016 pipeline exists (never log bodies).

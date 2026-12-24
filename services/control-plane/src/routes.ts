@@ -24,6 +24,8 @@ import type { ControlErrorCode } from "./errors.ts";
 import type { IdempotencyStore } from "./idempotency.ts";
 import { generateApiKey, hashApiKey } from "./key-material.ts";
 import { DEFAULT_PAGE_SIZE, clampPageSize, decodeCursor, encodeCursor } from "./pagination.ts";
+import { type WarmDatabasePool, type WarmLease } from "./project-database-pool.ts";
+import { checkRegion } from "./records.ts";
 import type { ControlStore } from "./store.ts";
 
 const REPLAY_HEADER = "idempotency-replay";
@@ -39,6 +41,46 @@ export interface RouteDeps {
   readonly store: ControlStore;
   readonly idempotency: IdempotencyStore;
   readonly now: () => number;
+  /** Optional Tier S warm database reserve (FR-PL-009). */
+  readonly projectDatabasePool?: WarmDatabasePool | null;
+}
+
+/**
+ * Take a ready Tier S database ref when the reserve is configured and the
+ * caller did not pick a ref. Validate the org/region first so an invalid
+ * request cannot drain the reserve; the pool call itself provisions cold on
+ * demand when the reserve is empty.
+ */
+async function acquireWarmLease(
+  deps: RouteDeps,
+  body: ProjectBody,
+): Promise<WarmLease | undefined> {
+  const pool = deps.projectDatabasePool;
+  if (pool === null || pool === undefined) {
+    return undefined;
+  }
+  if (body.tier !== "S" || body.ref !== undefined) {
+    return undefined;
+  }
+  if ((await deps.store.getOrg(body.org_id)) === undefined) {
+    throw new InputError();
+  }
+  if (body.region !== undefined) {
+    checkRegion(body.region);
+  }
+  return pool.acquire();
+}
+
+/** Refill the reserve without delaying the committed create response. */
+function topUpPool(pool: WarmDatabasePool | null | undefined): void {
+  if (pool === null || pool === undefined) {
+    return;
+  }
+  try {
+    void pool.warm().catch(() => undefined);
+  } catch {
+    // warm() is async; a synchronous failure must not undo a committed create.
+  }
 }
 
 function failError(
@@ -355,16 +397,29 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
         key,
         hashBody(body),
         async () => {
-          const project = await deps.store.createProject(
-            {
-              orgId: body.org_id,
-              name: body.name,
-              region: body.region,
-              tier: body.tier,
-              ref: body.ref,
-            },
-            deps.now(),
-          );
+          const pool = deps.projectDatabasePool ?? null;
+          const lease = await acquireWarmLease(deps, body);
+          let project;
+          try {
+            project = await deps.store.createProject(
+              {
+                orgId: body.org_id,
+                name: body.name,
+                region: body.region,
+                tier: body.tier,
+                ref: lease?.ref ?? body.ref,
+              },
+              deps.now(),
+            );
+          } catch (error) {
+            if (lease !== undefined && pool !== null && pool.discard !== undefined) {
+              await pool.discard(lease.ref).catch(() => undefined);
+            }
+            throw error;
+          }
+          if (lease !== undefined) {
+            topUpPool(pool);
+          }
           return { response: project.ref, result: toProject(project) };
         },
         async (response) => {

@@ -38,7 +38,7 @@
  * NOTE (reviewed): the eslint-security "possible timing attack" warning on the
  * request-hash comparison is a false positive — the hash is not secret (it
  * identifies the request body, and a mismatch is a client error, not an auth
- * decision). The rule stays ON (AGENT.md §8).
+ * decision). The rule stays ON (docs/agent/AGENT.md §8).
  */
 
 import {

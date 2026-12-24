@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! Typed config — ARCHITECTURE.md §9 (no ad-hoc env reads scattered in code).
+//! Typed config — docs/architecture/ARCHITECTURE.md §9 (no ad-hoc env reads scattered in code).
 //! Secrets arrive only as `Secret<String>` from the secret-manager interface
 //! (SEC-SEC-01); this struct never reads files/env itself — the binary does.
 
@@ -52,7 +52,7 @@ impl ServiceConfig {
 }
 
 #[cfg(test)]
-#[allow(non_snake_case)] // TESTING.md §2: test names embed requirement IDs (e.g. `fr_db_003__...`)
+#[allow(non_snake_case)] // docs/standards/TESTING.md §2: test names embed requirement IDs (e.g. `fr_db_003__...`)
 mod tests {
     use super::*;
 

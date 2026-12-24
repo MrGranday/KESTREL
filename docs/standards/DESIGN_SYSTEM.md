@@ -77,7 +77,7 @@ Keyboard-only walkthrough; logical focus order; focus visible and not obscured; 
 All strings via message catalogue with ICU-style plurals; locale-aware dates/numbers/currency; RTL support using logical CSS properties; no string concatenation for sentences; test pseudo-locale and an RTL locale in CI. Initial locales per SRS FR-SM-010.
 
 ## 11. Performance budgets (Studio; to measure and enforce in CI)
-Initial route JS budget and Largest Contentful Paint target set in Phase 1 after baselining (record in MEMORY.md); route-level code splitting; virtualised lists; debounce search; web-worker for heavy parsing; avoid blocking main thread > 50 ms; images optimised; no layout shift on data load.
+Initial route JS budget and Largest Contentful Paint target set in Phase 1 after baselining (record in docs/agent/MEMORY.md); route-level code splitting; virtualised lists; debounce search; web-worker for heavy parsing; avoid blocking main thread > 50 ms; images optimised; no layout shift on data load.
 
 ## 12. Front-end security rules (Studio)
 Strict Content-Security-Policy (no inline script; nonces/hashes if needed), `frame-ancestors` none, Trusted Types where supported, sanitise any rendered rich text, no tokens in web storage (use secure, HttpOnly cookies or in-memory with refresh via cookie), CSRF protection, SRI for any third-party asset (prefer none), dependency allow-list, no secrets in bundle (CI bundle scan), error boundaries that never print raw server errors, clickjacking protection, secure `postMessage` handling.

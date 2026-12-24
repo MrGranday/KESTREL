@@ -3,7 +3,7 @@
 Seeded RNG, fake clock, and synthetic tenant fixtures for suites that need
 tenant isolation proof (notably `tests/isolation`, SECURITY SEC-TEN-05).
 
-## Rules (TESTING.md §4)
+## Rules (docs/standards/TESTING.md §4)
 
 - Synthetic data only — never production data, never real credentials.
   Fixture keys are visibly fake (`sb_*_test_…`) and carry no authority.

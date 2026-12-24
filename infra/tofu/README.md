@@ -1,6 +1,6 @@
 # `infra/tofu` — OpenTofu IaC (P1-E01-T02)
 
-Target: AWS eu-central-1 (ADR-009). Layout per ARCHITECTURE.md §3
+Target: AWS eu-central-1 (ADR-009). Layout per docs/architecture/ARCHITECTURE.md §3
 (`network`, `k8s`, `kms`, `buckets` modules + GitOps manifests in `infra/`).
 
 ## Current state: SKELETON, not for apply

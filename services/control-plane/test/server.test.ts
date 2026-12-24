@@ -22,6 +22,7 @@ await describe("control-plane composition root (P1-E02-T01)", async () => {
     try {
       assert.equal(runtime.durable, false);
       assert.equal(runtime.projectDatabases, null);
+      assert.equal(runtime.projectDatabasePool, null);
       const health = await runtime.app.inject({ method: "GET", url: "/health" });
       assert.equal(health.statusCode, 200);
       assert.equal(health.json<{ status: string }>().status, "ok");

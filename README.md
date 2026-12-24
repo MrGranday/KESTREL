@@ -25,7 +25,7 @@ Client ──TLS──▶ Edge/CDN/WAF ──▶ Gateway ──mTLS + signed con
 
 - **Trust zones:** edge → gateway → data plane → project Postgres, with the
   control plane (orgs, billing, operations) on a separate network that never
-  reads customer rows. See `ARCHITECTURE.md` §6.
+  reads customer rows. See `docs/architecture/ARCHITECTURE.md` §6.
 - **Keys are opaque and prefixed**, never JWTs: `sb_publishable_…` maps to
   `anon`/`authenticated`, `sb_secret_…` maps to `service_role` (RLS bypass only
   when no user token is present). Header: `apikey`.
@@ -35,6 +35,30 @@ Client ──TLS──▶ Edge/CDN/WAF ──▶ Gateway ──mTLS + signed con
   `x-request-id`.
 - **Tenant isolation is a hard invariant:** context derives from trusted
   routing, every new endpoint/table ships with a cross-tenant negative test.
+
+## Repository structure
+
+| Path | Contents |
+|---|---|
+| `crates/` | Rust workspace: `common`, `gateway`, `data-api`, `cli`, `migrate` |
+| `services/` | TypeScript services (`control-plane`) |
+| `packages/` | Shared TypeScript packages and contracts (`schemas`, `sdk-js`, `policy-linter`, `test-kit`) |
+| `apps/` | User-facing apps (`studio`) |
+| `db/` | SQL migrations (`control-plane/`) and project bootstrap template (`project-template/`) |
+| `infra/` | Infrastructure-as-code (`tofu/`) |
+| `tests/` | Cross-service suites (`contract/`, `isolation/`) |
+| `docs/agent/` | AI operating instructions (`AGENT.md`) and durable project memory (`MEMORY.md`) |
+| `docs/architecture/` | Living architecture (`ARCHITECTURE.md`) |
+| `docs/security/` | Security requirements (`SECURITY.md`) |
+| `docs/standards/` | Coding standards, design system, testing strategy |
+| `docs/spec/` | Requirements (`SRS_v2.1.md`) |
+| `docs/phases/` | Phase plans (`PHASE-0`..`PHASE-4`) |
+| `docs/adr/` | Architecture decision records |
+| `docs/reports/` | Task reports and the build-status report |
+| `.github/workflows/` | CI gates (Rust, per-package TypeScript, Postgres integration) |
+
+Root-level files are limited to `README.md`, the workspace manifests
+(`Cargo.toml`, `Cargo.lock`), toolchain/config files, and the `Makefile`.
 
 ## Components
 
@@ -120,7 +144,10 @@ the foundation of the tenant-isolation suite (`tests/isolation`).
 ### Contracts (`packages/schemas`)
 
 Single source of truth for cross-cutting contracts: `errors.json` (stable
-error-code registry).
+error-code registry), `control-plane.json` (wire field contract) and
+`control-plane.openapi.json` (served OpenAPI document), plus the shared
+cross-language fixtures (`api-keys.txt`, `identifiers.txt`, `filter-ops.txt`,
+`like-escapes.txt`, `project-refs.txt`).
 
 ### Infrastructure (`infra/tofu`)
 
@@ -160,14 +187,15 @@ windows-latest plus every TypeScript package gate).
 |---|---|
 | `docs/spec/SRS_v2.1.md` | WHAT to build — every requirement has a stable ID (`FR-…`, `NFR-…`) |
 | `docs/phases/PHASE-0..4.md` | HOW to build, per phase — every task has an ID (`P1-E03-T02`) and status |
-| `AGENT.md` | Operating instructions for AI developers (session checklist, task loop, stop-and-ask rules) |
-| `ARCHITECTURE.md` | Living architecture: what exists vs planned, ADR index, changelog |
-| `MEMORY.md` | Durable project memory: verified facts, decisions, lessons, open questions |
-| `SECURITY.md` | Security requirements with control IDs (`SEC-…`) — applies to every line |
-| `CODING_STANDARDS.md` | Rust / TypeScript / SQL rules, API design, definition of done |
-| `TESTING.md` | Test pyramid, mandatory cases per endpoint, CI stages, quality bars |
-| `DESIGN_SYSTEM.md` | Studio tokens, components, accessibility, Simple vs Developer Mode |
+| `docs/agent/AGENT.md` | Operating instructions for AI developers (session checklist, task loop, stop-and-ask rules) |
+| `docs/architecture/ARCHITECTURE.md` | Living architecture: what exists vs planned, ADR index, changelog |
+| `docs/agent/MEMORY.md` | Durable project memory: verified facts, decisions, lessons, open questions |
+| `docs/security/SECURITY.md` | Security requirements with control IDs (`SEC-…`) — applies to every line |
+| `docs/standards/CODING_STANDARDS.md` | Rust / TypeScript / SQL rules, API design, definition of done |
+| `docs/standards/TESTING.md` | Test pyramid, mandatory cases per endpoint, CI stages, quality bars |
+| `docs/standards/DESIGN_SYSTEM.md` | Studio tokens, components, accessibility, Simple vs Developer Mode |
 | `docs/adr/` | Architecture decision records (Proposed → human-Accepted before building) |
+| `docs/reports/` | Task reports and the build-status report |
 
 ## Contributing
 
@@ -177,7 +205,7 @@ windows-latest plus every TypeScript package gate).
 - Tests are the specification: failing tests first, positive + negative +
   abuse + cross-tenant cases; never delete or weaken a test to make CI pass.
 - Security from the first line: answer the per-change questions in
-  `SECURITY.md` §3 in every PR; security-critical paths need qualified human
+  `docs/security/SECURITY.md` §3 in every PR; security-critical paths need qualified human
   review.
 - Boring technology: new dependency/service/store/protocol needs an ADR first;
   dependencies pin exact versions ≥ 14 days old with licences checked.

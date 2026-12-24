@@ -1,4 +1,4 @@
-# Shared project-ref contract fixture (SRS §11.2, ARCHITECTURE.md §9).
+# Shared project-ref contract fixture (SRS §11.2, docs/architecture/ARCHITECTURE.md §9).
 #
 # The public tenant handle `^[a-z0-9]{20}$` is validated by BOTH
 # implementations, so routing/registry can never accept a ref the other would

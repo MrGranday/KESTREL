@@ -113,7 +113,7 @@ fn header_value<'a>(request: &'a str, name: &str) -> Option<&'a str> {
 /// present-but-malformed key fails closed with 400; a valid secret key from
 /// a browser-looking context is rejected with 401 as defence in depth
 /// (SRS §19.2 — documented non-boundary); denied callers get 429 with a
-/// `Retry-After` hint (CODING_STANDARDS.md §5). The key itself is never
+/// `Retry-After` hint (docs/standards/CODING_STANDARDS.md §5). The key itself is never
 /// echoed. Pure: fully unit-testable without sockets.
 fn respond(
     path: &str,
@@ -252,7 +252,7 @@ fn handle_stream(
 }
 
 #[cfg(test)]
-#[allow(non_snake_case)] // TESTING.md §2: test names embed requirement IDs (e.g. `fr_db_003__...`)
+#[allow(non_snake_case)] // docs/standards/TESTING.md §2: test names embed requirement IDs (e.g. `fr_db_003__...`)
 mod tests {
     use super::*;
 

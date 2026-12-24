@@ -1,5 +1,5 @@
 /**
- * Deterministic PRNG (mulberry32) — TESTING.md §4: seeded, reproducible
+ * Deterministic PRNG (mulberry32) — docs/standards/TESTING.md §4: seeded, reproducible
  * fixtures. NOT cryptographic (never for keys, tokens, or IDs that must be
  * unpredictable — those use the OS CSPRNG via `crypto`).
  */

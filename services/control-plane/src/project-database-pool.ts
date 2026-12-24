@@ -38,6 +38,8 @@ export interface WarmDatabasePool {
   warm(): Promise<void>;
   /** Hand out a ready database (provisioning on demand if the reserve is empty). */
   acquire(): Promise<WarmLease>;
+  /** Destroy a database handed out by {@link acquire} whose project was not committed. */
+  discard?(ref: unknown): Promise<void>;
   /** Destroy every database that was still reserved, and stop the pool. */
   close(): Promise<void>;
 }
@@ -63,7 +65,11 @@ export class TierSWarmDatabasePool implements WarmDatabasePool {
   private readonly reserveRef: () => string;
   private readonly available: string[] = [];
   private readonly owned = new Set<string>();
+  private readonly leased = new Set<string>();
+  private readonly inFlight = new Set<Promise<void>>();
+  private reserving = 0;
   private closed = false;
+  private closing: Promise<void> | null = null;
 
   constructor(options: WarmDatabasePoolOptions) {
     this.provisioner = options.provisioner;
@@ -77,7 +83,7 @@ export class TierSWarmDatabasePool implements WarmDatabasePool {
 
   async warm(): Promise<void> {
     this.assertOpen();
-    while (this.available.length < this.capacity) {
+    while (this.available.length + this.reserving < this.capacity) {
       await this.addOne();
     }
   }
@@ -95,34 +101,81 @@ export class TierSWarmDatabasePool implements WarmDatabasePool {
       throw fail();
     }
     this.owned.delete(ref);
+    this.leased.add(ref);
     return { ref, warm };
+  }
+
+  async discard(ref: unknown): Promise<void> {
+    const target = checkRef(ref);
+    if (!this.leased.has(target)) {
+      throw fail();
+    }
+    this.leased.delete(target);
+    try {
+      await this.provisioner.destroy(target);
+    } catch (error) {
+      this.leased.add(target);
+      throw error;
+    }
   }
 
   async close(): Promise<void> {
     this.closed = true;
+    if (this.closing === null) {
+      this.closing = this.closeOnce();
+    }
+    await this.closing;
+  }
+
+  private async closeOnce(): Promise<void> {
+    await Promise.allSettled([...this.inFlight]);
     const reserved = [...this.owned];
     this.owned.clear();
     this.available.length = 0;
     await Promise.all(reserved.map((ref) => this.provisioner.destroy(ref)));
   }
 
-  private async addOne(): Promise<void> {
-    for (let attempt = 0; attempt < REF_ATTEMPTS; attempt += 1) {
-      const ref = checkRef(this.reserveRef());
-      if (this.owned.has(ref)) {
-        continue;
+  private addOne(): Promise<void> {
+    const task = this.reserveOne();
+    this.inFlight.add(task);
+    void task.then(
+      () => {
+        this.inFlight.delete(task);
+      },
+      () => {
+        this.inFlight.delete(task);
+      },
+    );
+    return task;
+  }
+
+  private async reserveOne(): Promise<void> {
+    this.reserving += 1;
+    try {
+      for (let attempt = 0; attempt < REF_ATTEMPTS; attempt += 1) {
+        const ref = checkRef(this.reserveRef());
+        if (this.owned.has(ref)) {
+          continue;
+        }
+        this.owned.add(ref);
+        try {
+          await this.provisioner.provision(ref);
+        } catch (error) {
+          this.owned.delete(ref);
+          throw error;
+        }
+        if (this.closed) {
+          this.owned.delete(ref);
+          await this.provisioner.destroy(ref);
+          throw fail();
+        }
+        this.available.push(ref);
+        return;
       }
-      this.owned.add(ref);
-      try {
-        await this.provisioner.provision(ref);
-      } catch (error) {
-        this.owned.delete(ref);
-        throw error;
-      }
-      this.available.push(ref);
-      return;
+      throw fail();
+    } finally {
+      this.reserving -= 1;
     }
-    throw fail();
   }
 
   private assertOpen(): void {

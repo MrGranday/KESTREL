@@ -161,7 +161,7 @@ impl Limiter {
 }
 
 #[cfg(test)]
-#[allow(non_snake_case)] // TESTING.md §2: test names embed requirement IDs (e.g. `fr_db_003__...`)
+#[allow(non_snake_case)] // docs/standards/TESTING.md §2: test names embed requirement IDs (e.g. `fr_db_003__...`)
 mod tests {
     use super::*;
     use std::time::Duration;

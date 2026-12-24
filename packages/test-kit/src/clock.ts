@@ -1,5 +1,5 @@
 /**
- * Fake clock — TESTING.md §4: time is injected, never real (`Date.now()` in
+ * Fake clock — docs/standards/TESTING.md §4: time is injected, never real (`Date.now()` in
  * tests is a determinism bug). Starts at a fixed instant; `advance()` moves
  * it forward only (time never flows backwards here).
  */

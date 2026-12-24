@@ -1,7 +1,7 @@
 # ADR-000 — Template
 
 > Copy to `docs/adr/ADR-NNN-title.md`. Status: PROPOSED until a human marks ACCEPTED.
-> Do not build beyond a spike on a PROPOSED ADR (AGENT.md §7).
+> Do not build beyond a spike on a PROPOSED ADR (docs/agent/AGENT.md §7).
 
 - **Status:** PROPOSED
 - **Date:** YYYY-MM-DD

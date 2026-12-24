@@ -20,6 +20,7 @@ import {
   pgProjectDatabaseProvisioner,
   type ProjectDatabaseProvisioner,
 } from "./project-database.ts";
+import { TierSWarmDatabasePool, type WarmDatabasePool } from "./project-database-pool.ts";
 import { readProjectTemplate } from "./project-template.ts";
 import { PgControlStore } from "./pg-store.ts";
 import { InMemoryControlStore } from "./store.ts";
@@ -41,6 +42,11 @@ export interface ControlPlaneRuntime {
    * the durable runtime; the in-memory stand-in has no data plane.
    */
   readonly projectDatabases: ProjectDatabaseProvisioner | null;
+  /**
+   * Tier S warm reserve wired into project creation (FR-PL-009, SRS §10.2).
+   * Present only in the durable runtime, like {@link projectDatabases}.
+   */
+  readonly projectDatabasePool: WarmDatabasePool | null;
   /** True when backed by Postgres (`DATABASE_URL` set), false for in-memory. */
   readonly durable: boolean;
   /** Stop accepting requests and release the pool (idempotent). */
@@ -79,15 +85,25 @@ export async function buildRuntime(env: RuntimeEnv): Promise<ControlPlaneRuntime
     const store = new PgControlStore({ pool });
     const idempotency = new PgIdempotencyStore({ pool });
     const projectDatabases = pgProjectDatabaseProvisioner(pool, template);
-    const app = buildApp({ store, idempotency });
+    const projectDatabasePool = new TierSWarmDatabasePool({ provisioner: projectDatabases });
+    try {
+      await projectDatabasePool.warm();
+    } catch (error) {
+      await projectDatabasePool.close().catch(() => undefined);
+      await pool.end();
+      throw error;
+    }
+    const app = buildApp({ store, idempotency, projectDatabasePool });
     return {
       app,
       store,
       idempotency,
       projectDatabases,
+      projectDatabasePool,
       durable: true,
       close: async () => {
         await app.close();
+        await projectDatabasePool.close();
         await pool.end();
       },
     };
@@ -100,6 +116,7 @@ export async function buildRuntime(env: RuntimeEnv): Promise<ControlPlaneRuntime
     store,
     idempotency,
     projectDatabases: null,
+    projectDatabasePool: null,
     durable: false,
     close: async () => {
       await app.close();

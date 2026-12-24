@@ -1,7 +1,7 @@
 # KESTREL — Build Status Report
 
 > Generated: 2026-10-19 · Branch base: `main` @ `4762bc9` · Source of truth for scope: `docs/spec/SRS_v2.1.md`
-> Companion docs: `ARCHITECTURE.md` (what exists), `MEMORY.md` (decisions/state), `docs/phases/PHASE-*.md` (roadmap).
+> Companion docs: `docs/architecture/ARCHITECTURE.md` (what exists), `docs/agent/MEMORY.md` (decisions/state), `docs/phases/PHASE-*.md` (roadmap).
 
 ---
 
@@ -9,7 +9,7 @@
 
 This report inventories **what has actually been built** in the repository and estimates **how far the project is against the SRS v2.1**.
 
-Percentages are **estimates**, computed by weighting the *roadmap tasks* the SRS itself defines (§16.1 phases, §16.3 MVP build order → expanded into `docs/phases/PHASE-*.md`), using the status evidence recorded in `ARCHITECTURE.md` §15 and `MEMORY.md`. A **task** counts as:
+Percentages are **estimates**, computed by weighting the *roadmap tasks* the SRS itself defines (§16.1 phases, §16.3 MVP build order → expanded into `docs/phases/PHASE-*.md`), using the status evidence recorded in `docs/architecture/ARCHITECTURE.md` §15 and `docs/agent/MEMORY.md`. A **task** counts as:
 
 - **DONE = 100%** (acceptance met, tests green),
 - **IN-PROGRESS = partial** (scored from the evidence notes, listed below),
@@ -151,8 +151,8 @@ SRS v2.1 contains ≈ **249 unique FR ids**, **36 NFR**, **27 ER** (≈ **300 re
 
 ## 6. Evidence sources
 
-- `ARCHITECTURE.md` §15 — 84 changelog slice rows.
-- `MEMORY.md` — task state, decisions, open questions.
+- `docs/architecture/ARCHITECTURE.md` §15 — 84 changelog slice rows.
+- `docs/agent/MEMORY.md` — task state, decisions, open questions.
 - `docs/phases/PHASE-0..4.md` — task tables and statuses.
 - `docs/spec/SRS_v2.1.md` §16.1/§16.3 — phase definitions and build order.
 - `git log` — 176 commits / 62 merged PRs; CI green on every merge.

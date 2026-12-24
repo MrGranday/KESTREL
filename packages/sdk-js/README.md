@@ -113,5 +113,5 @@ Every response carries a request ID (`x-request-id`); every error is a `KestrelS
 - Secret keys (`sb_secret_…`) MUST never ship in browser bundles (SRS FR-API-007). Use `isSecretKey()` to guard; prefer publishable keys client-side.
 - `baseUrl` must be `https:` except loopback hosts, and must not contain credentials.
 - Request/response bodies are bounded (`maxBodyBytes`); oversized or malformed bodies fail closed to `client.bad_response`.
-- No automatic retries in this scaffold. Retry only with idempotency keys (ARCHITECTURE.md §9) once mutating helpers exist.
+- No automatic retries in this scaffold. Retry only with idempotency keys (docs/architecture/ARCHITECTURE.md §9) once mutating helpers exist.
 - Paths are origin-pinned: absolute URLs and `..` segments are rejected.

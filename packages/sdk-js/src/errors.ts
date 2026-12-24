@@ -1,5 +1,5 @@
 /**
- * Typed client-side errors — SRS §11.4, CODING_STANDARDS.md §6.
+ * Typed client-side errors — SRS §11.4, docs/standards/CODING_STANDARDS.md §6.
  *
  * Wire shape: `{ "error": { "code", "message", "request_id", "retryable" } }`
  * where `code` is `domain.reason` and registered in

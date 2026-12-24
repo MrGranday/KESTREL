@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 //! Pure argument parsing: `argv` in, [`Options`] out. No I/O, no process
-//! state — every case is a unit test (CODING_STANDARDS.md §1: pure core).
+//! state — every case is a unit test (docs/standards/CODING_STANDARDS.md §1: pure core).
 
 /// Cap on accepted arguments (program name excluded). Anything more fails
 /// closed instead of being scanned (SEC-CODE-07).
@@ -157,7 +157,7 @@ fn single_dir(positionals: &[&str]) -> Result<Option<String>, ParseError> {
 }
 
 #[cfg(test)]
-#[allow(non_snake_case)] // TESTING.md §2: test names embed requirement IDs (e.g. `fr_db_003__...`)
+#[allow(non_snake_case)] // docs/standards/TESTING.md §2: test names embed requirement IDs (e.g. `fr_db_003__...`)
 mod tests {
     use super::*;
 

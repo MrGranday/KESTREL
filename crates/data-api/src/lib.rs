@@ -230,7 +230,7 @@ pub struct Filter<'a> {
     pub op: FilterOp,
 }
 
-/// Sort direction (CODING_STANDARDS.md §5: sorting with allow-listed
+/// Sort direction (docs/standards/CODING_STANDARDS.md §5: sorting with allow-listed
 /// columns). Rendered into SQL from the enum only — never from caller text
 /// (see [`parse_sort_dir`]). No expression sorts, no per-key `NULLS FIRST`
 /// yet: deterministic default ordering only.
@@ -267,7 +267,7 @@ pub struct SortKey<'a> {
     pub dir: SortDir,
 }
 
-/// Single-column keyset seek (ARCHITECTURE.md §9: keyset cursors).
+/// Single-column keyset seek (docs/architecture/ARCHITECTURE.md §9: keyset cursors).
 /// Carries the seek **column** only — the last-seen **value** stays with the
 /// caller and is bound by the executor to the next `$n` after the filters,
 /// so hostile cursor values cannot reach SQL. Use [`Keyset`] for the
@@ -277,7 +277,7 @@ pub struct KeysetBound<'a> {
     pub column: &'a str,
 }
 
-/// Multi-column keyset seek (ARCHITECTURE.md §9): seeks past the last-seen
+/// Multi-column keyset seek (docs/architecture/ARCHITECTURE.md §9): seeks past the last-seen
 /// row with one row-value comparison `("c1", "c2", …) > ($k+1, $k+2, …)`.
 /// Carries the seek **columns** only; the cursor **values** stay with the
 /// caller and bind positionally after the filters.
@@ -948,7 +948,7 @@ pub fn plan_upsert(
 }
 
 #[cfg(test)]
-#[allow(non_snake_case)] // TESTING.md §2: test names embed requirement IDs (e.g. `fr_db_003__...`)
+#[allow(non_snake_case)] // docs/standards/TESTING.md §2: test names embed requirement IDs (e.g. `fr_db_003__...`)
 mod tests {
     use super::*;
 

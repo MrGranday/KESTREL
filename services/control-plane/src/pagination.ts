@@ -1,5 +1,5 @@
 /**
- * Keyset pagination helpers — ARCHITECTURE.md §9, SRS §11.4.
+ * Keyset pagination helpers — docs/architecture/ARCHITECTURE.md §9, SRS §11.4.
  *
  * Cursors are opaque to callers: base64url(JSON array of sort values).
  * Page sizes are clamped per call (default cap mirrors `max_rows: 1000` in

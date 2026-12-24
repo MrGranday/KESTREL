@@ -1,7 +1,7 @@
 # CODING_STANDARDS.md — How Code Is Written Here
 
-> Read with `AGENT.md` and `SECURITY.md`. When this file and SECURITY.md conflict, the stricter rule wins.
-> Anything marked **VERIFY** is a candidate choice: confirm the current state of the tool/library (maintenance, licence, API) before adopting, and record it in `MEMORY.md`.
+> Read with `docs/agent/AGENT.md` and `docs/security/SECURITY.md`. When this file and docs/security/SECURITY.md conflict, the stricter rule wins.
+> Anything marked **VERIFY** is a candidate choice: confirm the current state of the tool/library (maintenance, licence, API) before adopting, and record it in `docs/agent/MEMORY.md`.
 
 ## 1. Universal rules
 1. **Readability over cleverness.** Small functions, explicit names, no hidden side effects. A reviewer must understand a function in one reading.
@@ -33,7 +33,7 @@
 - Async: no floating promises; timeouts via `AbortSignal`; structured concurrency patterns; centralised error handler returning the standard error shape.
 - HTTP framework for control plane per ADR-011. Database access via parameterised queries or a typed query builder (**VERIFY**); no ORM magic that hides SQL for security-critical paths.
 - Frontend: React + TypeScript; state via query cache for server state; forms with schema validation; routing guards are UX only (server enforces); no tokens in `localStorage`/`sessionStorage`; CSP-compatible code (no inline scripts); sanitise any rich text with a vetted sanitiser.
-- Package hygiene: `pnpm` with `--frozen-lockfile` in CI; `ignore-scripts` by default with an explicit allow-list; workspace boundaries enforced (no deep imports across packages).
+- Package hygiene: per-package npm with `npm ci` in CI (one committed `package-lock.json` per package); `ignore-scripts` by default with an explicit allow-list; package boundaries enforced (no deep imports across packages except the shared `packages/schemas` contract fixtures).
 
 ## 4. SQL and migrations
 - Migrations are **immutable, ordered, checksummed** SQL files; never edit an applied migration. Each has: purpose, lock-risk note, roll-back or roll-forward note, test.
@@ -56,7 +56,7 @@
 - Log levels: `error` (action required), `warn` (degraded), `info` (lifecycle/audit-relevant), `debug` (off in prod by default). No PII at any level.
 - Metrics names: `service_operation_{requests_total,errors_total,duration_seconds}`; labels low-cardinality (never user IDs or raw paths).
 
-## 7. Testing standards (summary; details in TESTING.md)
+## 7. Testing standards (summary; details in docs/standards/TESTING.md)
 - Test pyramid: many unit/property tests, focused integration tests with real Postgres (ephemeral), few end-to-end tests. No mocking of the database for data-access logic.
 - Each requirement acceptance line maps to ≥ 1 test with the requirement ID in the test name.
 - Required for every endpoint/feature: happy path, validation failures, authz failures (anon, wrong role, wrong tenant), limits exceeded, idempotent retry, concurrency/race, failure injection (dependency down), and audit/log assertions.
@@ -76,7 +76,7 @@
 ## 10. Documentation standards
 - Every service has `README.md` (purpose, run, test, config, security notes), `RUNBOOK.md` (alerts, failure modes, recovery), and OpenAPI/`docs` as applicable.
 - Public interfaces have doc comments with: purpose, inputs and trust level, errors, security notes, examples.
-- ADRs for decisions; `ARCHITECTURE.md` and `MEMORY.md` updated per task.
+- ADRs for decisions; `docs/architecture/ARCHITECTURE.md` and `docs/agent/MEMORY.md` updated per task.
 
 ## 11. Definition of Done (code)
 Tests written and passing (incl. negative/abuse/cross-tenant); all gates green; no new warnings; security questions answered; docs updated; observability added; performance budget respected or noted "not measured"; rollback/roll-forward noted; reviewer(s) approved (human for security-critical paths).

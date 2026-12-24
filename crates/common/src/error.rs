@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! Structured errors — SRS §11.4, CODING_STANDARDS.md §6.
+//! Structured errors — SRS §11.4, docs/standards/CODING_STANDARDS.md §6.
 //! Wire shape: `{ "error": { code, message, request_id, retryable } }`
 //! `code` is `domain.reason` and must exist in `packages/schemas/errors.json`.
 
@@ -90,7 +90,7 @@ fn escape_json(s: &str) -> String {
 }
 
 #[cfg(test)]
-#[allow(non_snake_case)] // TESTING.md §2: test names embed requirement IDs (e.g. `fr_db_003__...`)
+#[allow(non_snake_case)] // docs/standards/TESTING.md §2: test names embed requirement IDs (e.g. `fr_db_003__...`)
 mod tests {
     use super::*;
 

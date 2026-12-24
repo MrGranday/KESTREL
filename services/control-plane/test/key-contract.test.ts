@@ -1,6 +1,6 @@
 // NOTE (reviewed): this test reads one fixed repo-relative fixture and
 // compares constant, non-secret string tokens, so the eslint-security
-// warnings here are known-safe, not suppressed (rule stays ON, AGENT.md §8):
+// warnings here are known-safe, not suppressed (rule stays ON, docs/agent/AGENT.md §8):
 // - detect-non-literal-fs-filename: the URL is a compile-time literal path.
 // - detect-possible-timing-attacks: comparing fixture tags, not secrets.
 // - detect-object-injection: bounded numeric index into a local row array.

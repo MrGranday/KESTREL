@@ -3,7 +3,7 @@
  * retire) as executable spec.
  *
  * Pure state transitions over {@link KeyRecord}; time is an injected epoch
- * (`now`, TESTING.md §4 — no wall-clock reads, deterministic tests). Key
+ * (`now`, docs/standards/TESTING.md §4 — no wall-clock reads, deterministic tests). Key
  * *material* (hashing, storage, last-used tracking) lives in the control
  * database and is deferred; this module owns the transition rules only:
  *

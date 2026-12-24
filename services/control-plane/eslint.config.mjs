@@ -1,6 +1,6 @@
-// ESLint flat config (ESLint 10) — CODING_STANDARDS.md §3.
+// ESLint flat config (ESLint 10) — docs/standards/CODING_STANDARDS.md §3.
 // Recommended core + type-checked TS rules + security plugin. No rule that
-// weakens a security control is disabled here (AGENT.md §8: relaxing one
+// weakens a security control is disabled here (docs/agent/AGENT.md §8: relaxing one
 // needs human approval).
 import js from "@eslint/js";
 import tseslint from "typescript-eslint";

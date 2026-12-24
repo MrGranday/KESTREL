@@ -2,7 +2,7 @@
  * Project lifecycle — FR-PL-001..008, FR-OP-001 (partial, transition rules).
  *
  * Pure state machine over {@link ProjectRecord}; time is an injected epoch
- * (`now`, TESTING.md §4 — no wall-clock reads, deterministic tests).
+ * (`now`, docs/standards/TESTING.md §4 — no wall-clock reads, deterministic tests).
  * Persistence, the operator reconciler, and the audit store live outside
  * this module (control database, deferred); this module owns the rules:
  *
@@ -10,7 +10,7 @@
  *   | `deleting`; `active` ↔ `suspended`; `active`/`suspended` → `deleting`;
  *   `deleting` → `deleted`; `deleted` is terminal.
  * - Same-state requests are idempotent no-ops (retry-safe reconcilers,
- *   CODING_STANDARDS.md §6) and emit NO audit event — replays must not spam
+ *   docs/standards/CODING_STANDARDS.md §6) and emit NO audit event — replays must not spam
  *   the audit log.
  * - Every real transition returns an {@link AuditEvent} descriptor the
  *   future audit writer persists (SEC-LOG-02 groundwork: actor, action,

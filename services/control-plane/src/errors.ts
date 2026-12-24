@@ -1,5 +1,5 @@
 /**
- * Structured control-plane errors — SRS §11.4, CODING_STANDARDS.md §6.
+ * Structured control-plane errors — SRS §11.4, docs/standards/CODING_STANDARDS.md §6.
  *
  * Wire shape on every failure: `{ "error": { code, message, request_id,
  * retryable } }`. Messages are client-safe: no stack traces, SQL, hosts,

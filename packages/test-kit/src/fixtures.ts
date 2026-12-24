@@ -1,5 +1,5 @@
 /**
- * Synthetic tenant fixtures — TESTING.md §4 + SECURITY §13.2.
+ * Synthetic tenant fixtures — docs/standards/TESTING.md §4 + SECURITY §13.2.
  *
  * Every value is fake (`test-` flavoured where visible) for one reason:
  * production data must NEVER appear in tests. API-key-shaped strings are

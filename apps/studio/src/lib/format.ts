@@ -1,5 +1,5 @@
 /**
- * Number formatting — DESIGN_SYSTEM.md §7: show units and periods, money
+ * Number formatting — docs/standards/DESIGN_SYSTEM.md §7: show units and periods, money
  * with currency. Pure helpers (node:test-covered); locale-aware via
  * Intl, deterministic for the `en` default used in tests.
  */

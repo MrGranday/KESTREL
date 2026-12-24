@@ -19,10 +19,11 @@ import { InputError } from "./errors.ts";
 import type { ControlErrorCode } from "./errors.ts";
 import { InMemoryIdempotencyStore } from "./idempotency.ts";
 import type { IdempotencyStore } from "./idempotency.ts";
+import type { WarmDatabasePool } from "./project-database-pool.ts";
 import { registerRoutes } from "./routes.ts";
 import { InMemoryControlStore } from "./store.ts";
 import type { ControlStore } from "./store.ts";
-import spec from "./openapi.json" with { type: "json" };
+import spec from "../../../packages/schemas/control-plane.openapi.json" with { type: "json" };
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -47,6 +48,7 @@ export interface AppOptions {
   readonly store?: ControlStore;
   readonly idempotency?: IdempotencyStore;
   readonly now?: () => number;
+  readonly projectDatabasePool?: WarmDatabasePool | null;
 }
 
 export function buildApp(options: AppOptions = {}): FastifyInstance {
@@ -116,7 +118,12 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     return spec;
   });
 
-  registerRoutes(app, { store, idempotency, now });
+  registerRoutes(app, {
+    store,
+    idempotency,
+    now,
+    projectDatabasePool: options.projectDatabasePool ?? null,
+  });
 
   return app;
 }

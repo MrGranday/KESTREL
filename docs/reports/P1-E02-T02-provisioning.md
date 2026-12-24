@@ -27,6 +27,20 @@ out a ready ref on `acquire`. The only work left at project creation is the
 control-plane record. `warm()` tops the reserve back up; `close()` destroys the
 databases that were never handed out.
 
+## Control-plane wiring
+
+The durable composition root (`buildRuntime`) constructs the pool over the
+Postgres project database provisioner, pre-warms it at startup, exposes it as
+`projectDatabasePool`, and closes it before the shared pool. `POST /v1/projects`
+uses the pool only for tier S requests without an explicit `ref`: it validates
+the org/region first (so invalid requests cannot drain the reserve), acquires a
+lease, and creates the project with the leased ref. If the store create fails,
+the lease is discarded; a successful create triggers a background `warm()`
+top-up. Idempotent replays never acquire, and non-tier-S or explicit-ref
+requests bypass the pool. `TierSWarmDatabasePool.discard` destroys only refs it
+handed out, and `close()` waits for in-flight reservations before destroying
+unclaimed reserves.
+
 ## Measured latency
 
 Recorded from the `node-integration` job
@@ -44,6 +58,6 @@ Target (FR-PL-009): p95 <= 60 s for the shared tier. The warm path removes the
 
 ## Follow-ups
 
-- Wire the pool into the control-plane create flow (the project ref is taken from
-  `acquire`) and reconcile `desired`/`observed`.
+- Reconcile `desired`/`observed` project database state against the pool
+  reserve.
 - Collect a real p95 over N samples; the current job records a single sample.

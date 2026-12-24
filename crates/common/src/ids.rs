@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! IDs — ARCHITECTURE.md §9, SRS §11.2.
+//! IDs — docs/architecture/ARCHITECTURE.md §9, SRS §11.2.
 //! - Entities: UUID v7 (time-ordered), serialized as lowercase hyphenated.
 //! - Project public ref: 20-char lowercase alphanumeric `^[a-z0-9]{20}$`.
 //!
@@ -85,7 +85,7 @@ pub fn is_valid_project_ref(r: &str) -> bool {
 }
 
 #[cfg(test)]
-#[allow(non_snake_case)] // TESTING.md §2: test names embed requirement IDs (e.g. `fr_db_003__...`)
+#[allow(non_snake_case)] // docs/standards/TESTING.md §2: test names embed requirement IDs (e.g. `fr_db_003__...`)
 mod tests {
     use super::*;
 

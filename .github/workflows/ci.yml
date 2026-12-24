@@ -1,4 +1,4 @@
-# KESTREL CI — P1-E01-T01 gates skeleton (AGENT.md §5, SECURITY.md SEC-SC-04).
+# KESTREL CI — P1-E01-T01 gates skeleton (docs/agent/AGENT.md §5, docs/security/SECURITY.md SEC-SC-04).
 #
 # Hardening: third-party actions pinned by commit SHA (verified 2026-10-13
 # via the GitHub API; refresh by re-querying, never by memory), minimal
@@ -12,8 +12,8 @@
 # from `.nvmrc`. Direct cargo/npm commands (no `make`: Windows runners
 # lack it without choco — see Makefile header).
 #
-# NOTE: keep the matrix in sync with the TS packages on the tree
-# (test-kit / policy-linter / studio join when their branches merge).
+# NOTE: keep the matrix in sync with every TS package on the tree
+# (packages/*, services/*, apps/*).
 #
 # NOT yet in CI (follow-ups, each needs its own verification):
 # isolation/contract suites (need the Postgres harness), secret scanning
@@ -60,8 +60,11 @@ jobs:
       fail-fast: false
       matrix:
         package:
+          - packages/policy-linter
           - packages/sdk-js
+          - packages/test-kit
           - services/control-plane
+          - apps/studio
     defaults:
       run:
         working-directory: ${{ matrix.package }}

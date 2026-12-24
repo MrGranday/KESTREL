@@ -15,7 +15,7 @@
  *   (SRS FR-API-007); the server rejects them on browser-looking requests
  *   as defence in depth. Prefer publishable keys client-side.
  * - No automatic retries in this scaffold; retry only with idempotency keys
- *   (ARCHITECTURE.md §9) once mutating helpers exist.
+ *   (docs/architecture/ARCHITECTURE.md §9) once mutating helpers exist.
  */
 
 import { KestrelSdkError, parseErrorBody } from "./errors.ts";

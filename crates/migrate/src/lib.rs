@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 //! Migration manifest + lock-risk scan — P1-E05-T02 (FR-DB-005/010 partial).
 //!
-//! Pure planning layer (CODING_STANDARDS.md §1: pure core). Filenames are the
+//! Pure planning layer (docs/standards/CODING_STANDARDS.md §1: pure core). Filenames are the
 //! manifest: `NNNN_name.sql` (1–6 digits, lowercase `[a-z0-9_]` name).
 //! [`validate_manifest`] sorts, rejects duplicates and non-increasing
 //! versions, and reports gaps. [`assess_risk`] scans statement text for
@@ -75,7 +75,7 @@ pub enum RiskLevel {
 
 /// One matched risk shape. `reason` and `rollback` are static text
 /// (SEC-LOG-01): `rollback` is the suggested roll-back/roll-forward note the
-/// operator carries with the change (CODING_STANDARDS.md §1), not a promise
+/// operator carries with the change (docs/standards/CODING_STANDARDS.md §1), not a promise
 /// the change is reversible.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RiskFinding {
@@ -472,7 +472,7 @@ where
 }
 
 #[cfg(test)]
-#[allow(non_snake_case)] // TESTING.md §2: test names embed requirement IDs (e.g. `fr_db_003__...`)
+#[allow(non_snake_case)] // docs/standards/TESTING.md §2: test names embed requirement IDs (e.g. `fr_db_003__...`)
 mod tests {
     use super::*;
 

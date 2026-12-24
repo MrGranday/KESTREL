@@ -1,6 +1,6 @@
 # SECURITY.md — Security Requirements for Every Line of Code
 
-> Applies to all code, infrastructure, tests, docs, and operations. Referenced by `AGENT.md`.
+> Applies to all code, infrastructure, tests, docs, and operations. Referenced by `docs/agent/AGENT.md`.
 > Cite control IDs (e.g. `SEC-TEN-03`) in PR descriptions.
 > **Honesty rule:** this document defines engineering controls. It is not a certification and does not guarantee absence of vulnerabilities. Say what was tested; never claim compliance you do not hold.
 
@@ -21,7 +21,7 @@
 
 ## 2. Secure development lifecycle (SDL) — applies to every task
 1. **Design:** threat questions (§3) answered before coding. High-risk areas (auth, tenancy, keys, billing, sandbox, restore) require a written threat model section in the PR and human review.
-2. **Code:** follow `CODING_STANDARDS.md`; no unsafe patterns (§7).
+2. **Code:** follow `docs/standards/CODING_STANDARDS.md`; no unsafe patterns (§7).
 3. **Review:** security-critical paths (auth, tokens, crypto, policy engine, tenant isolation, metering/caps, backup/restore, function sandbox, secrets) require a **qualified human reviewer**; AI self-review is not sufficient.
 4. **Test:** unit + negative + abuse + cross-tenant tests; fuzzing for parsers; property tests for invariants.
 5. **Scan (CI, blocking):** SAST, dependency vulnerability audit, secret scanning, licence check, container/IaC scanning, SBOM generation.

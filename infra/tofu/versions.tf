@@ -7,7 +7,7 @@
 # and review against ADR-009 (AWS eu-central-1) + SECURITY §10.
 #
 # Layout when complete: versions.tf (this file) + variables.tf + modules/
-# (network, k8s, kms, buckets per ARCHITECTURE.md §3) + environments/
+# (network, k8s, kms, buckets per docs/architecture/ARCHITECTURE.md §3) + environments/
 # (one .tfvars per env, NEVER committed — see .gitignore *.tfvars).
 
 terraform {

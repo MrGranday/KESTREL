@@ -1,5 +1,5 @@
 /**
- * Project references — ARCHITECTURE.md §9, SRS §11.2.
+ * Project references — docs/architecture/ARCHITECTURE.md §9, SRS §11.2.
  *
  * The public ref (`^[a-z0-9]{20}$`) is the tenant handle used in routing
  * (host → ref → registry, SEC-TEN-01). Client-supplied refs are never

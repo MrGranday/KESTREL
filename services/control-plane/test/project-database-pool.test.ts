@@ -9,7 +9,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { InputError } from "../src/errors.ts";
-import { TierSWarmDatabasePool, type WarmDatabasePool } from "../src/project-database-pool.ts";
+import { TierSWarmDatabasePool } from "../src/project-database-pool.ts";
 import type { ProjectDatabaseProvisioner, ProvisionedDatabase } from "../src/project-database.ts";
 
 function assertInputError(fn: () => unknown, hint: string): void {
@@ -47,7 +47,7 @@ function fakeProvisioner(rec: Recorder, failOn?: string): ProjectDatabaseProvisi
   };
 }
 
-function makePool(rec: Recorder, capacity: number, failOn?: string): WarmDatabasePool {
+function makePool(rec: Recorder, capacity: number, failOn?: string): TierSWarmDatabasePool {
   return new TierSWarmDatabasePool({
     provisioner: fakeProvisioner(rec, failOn),
     reserveRef: refFactory(),
@@ -136,6 +136,80 @@ await describe("tier S warm database pool (P1-E02-T02)", async () => {
     await pool.warm();
     assert.equal(pool.ready(), 2);
     assert.equal(new Set(rec.provisioned).size, 2);
+  });
+
+  await it("p1_e02_t02__discard_destroys_a_claimed_database_once", async () => {
+    const rec: Recorder = { provisioned: [], destroyed: [] };
+    const pool = makePool(rec, 1);
+    await pool.warm();
+    const lease = await pool.acquire();
+    await pool.discard(lease.ref);
+    assert.deepEqual(rec.destroyed, [lease.ref]);
+    await assert.rejects(pool.discard(lease.ref), (e: unknown) => e instanceof InputError);
+    await assert.rejects(pool.discard("not-a-ref"), (e: unknown) => e instanceof InputError);
+  });
+
+  await it("p1_e02_t02__concurrent_warm_calls_do_not_overfill_the_reserve", async () => {
+    const rec: Recorder = { provisioned: [], destroyed: [] };
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const provisioner: ProjectDatabaseProvisioner = {
+      async provision(ref: unknown): Promise<ProvisionedDatabase> {
+        rec.provisioned.push(String(ref));
+        await gate;
+        return { name: `kestrel_project_${String(ref)}`, created: true };
+      },
+      destroy(ref: unknown): Promise<void> {
+        rec.destroyed.push(String(ref));
+        return Promise.resolve();
+      },
+    };
+    const pool = new TierSWarmDatabasePool({
+      provisioner,
+      reserveRef: refFactory(),
+      capacity: 2,
+    });
+    const warmA = pool.warm();
+    const warmB = pool.warm();
+    release?.();
+    await Promise.all([warmA, warmB]);
+    assert.equal(pool.ready(), 2);
+    assert.equal(rec.provisioned.length, 2);
+    await pool.close();
+  });
+
+  await it("p1_e02_t02__closing_during_reservation_leaves_no_database", async () => {
+    const rec: Recorder = { provisioned: [], destroyed: [] };
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const provisioner: ProjectDatabaseProvisioner = {
+      async provision(ref: unknown): Promise<ProvisionedDatabase> {
+        rec.provisioned.push(String(ref));
+        await gate;
+        return { name: `kestrel_project_${String(ref)}`, created: true };
+      },
+      destroy(ref: unknown): Promise<void> {
+        rec.destroyed.push(String(ref));
+        return Promise.resolve();
+      },
+    };
+    const pool = new TierSWarmDatabasePool({
+      provisioner,
+      reserveRef: refFactory(),
+      capacity: 1,
+    });
+    const warming = pool.warm();
+    const rejected = assert.rejects(warming, (e: unknown) => e instanceof InputError);
+    const closing = pool.close();
+    release?.();
+    await closing;
+    await rejected;
+    assert.equal(pool.ready(), 0);
+    assert.deepEqual(rec.destroyed, rec.provisioned);
   });
 
   await it("p1_e02_t02__a_failed_reservation_is_not_leaked", async () => {

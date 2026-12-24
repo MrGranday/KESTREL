@@ -3,7 +3,7 @@
  *
  * Server responses are UNTRUSTED. Every accessor is bounded and type-checked;
  * anything unexpected throws `client.bad_response` instead of fabricating a
- * value (CODING_STANDARDS.md §6). This is the admin-SDK mirror of
+ * value (docs/standards/CODING_STANDARDS.md §6). This is the admin-SDK mirror of
  * `services/control-plane/src/dto.ts` and is pinned by the shared field
  * contract in `packages/schemas/control-plane.json`.
  */

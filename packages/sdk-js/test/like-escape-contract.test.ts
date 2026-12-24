@@ -13,7 +13,7 @@ import { escapeLikeLiteral } from "../src/resources.ts";
 // NOTE (reviewed): eslint-security flags the `token === "<TOKEN>"` sentinel
 // comparison below as "possible timing attacks". False positive: this is a
 // non-secret fixture literal, not a credential comparison. Rule stays ON
-// (AGENT.md §8 — no rule relaxed).
+// (docs/agent/AGENT.md §8 — no rule relaxed).
 
 function expand(token: string): string {
   if (token === "<EMPTY>") {

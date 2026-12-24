@@ -70,7 +70,7 @@ pub fn script(shell: ShellKind) -> &'static str {
 }
 
 #[cfg(test)]
-#[allow(non_snake_case)] // TESTING.md §2: test names embed requirement IDs
+#[allow(non_snake_case)] // docs/standards/TESTING.md §2: test names embed requirement IDs
 mod tests {
     use super::*;
 

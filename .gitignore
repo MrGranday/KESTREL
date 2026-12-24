@@ -3,9 +3,8 @@ target/
 *.rs.bk
 *.pdb
 
-# --- Node / TS (keep pnpm-lock.yaml tracked) ---
+# --- Node / TS (keep package-lock.json tracked; one per package) ---
 node_modules/
-.pnpm-store/
 dist/
 build/
 .next/

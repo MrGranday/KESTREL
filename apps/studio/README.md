@@ -1,6 +1,6 @@
 # Studio (`@kestrel/studio`, private)
 
-React + TypeScript dashboard (ADR-001). **Partial scaffold (P1-E07):** app shell, backend-health card (loading/ok/error states per DESIGN_SYSTEM.md §4), pure lib helpers with tests. Real sections (Data, Auth, Storage, …) arrive per `docs/phases/PHASE-1.md` E07.
+React + TypeScript dashboard (ADR-001). **Partial scaffold (P1-E07):** app shell, backend-health card (loading/ok/error states per docs/standards/DESIGN_SYSTEM.md §4), pure lib helpers with tests. Real sections (Data, Auth, Storage, …) arrive per `docs/phases/PHASE-1.md` E07.
 
 ## Run / test (Node ≥ 24.19.0)
 

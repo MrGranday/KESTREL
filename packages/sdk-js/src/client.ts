@@ -19,7 +19,13 @@
  */
 
 import { KestrelSdkError, parseErrorBody } from "./errors.ts";
-import { BulkInsertBuilder, MutationBuilder, SelectBuilder, UpsertBuilder } from "./resources.ts";
+import {
+  BulkInsertBuilder,
+  MutationBuilder,
+  RpcBuilder,
+  SelectBuilder,
+  UpsertBuilder,
+} from "./resources.ts";
 import type { TableSchema, UpsertOptions } from "./resources.ts";
 import {
   HTTP_METHODS,
@@ -172,6 +178,11 @@ export class KestrelClient {
     options: UpsertOptions<Row>,
   ): UpsertBuilder<Row> {
     return new UpsertBuilder(schema, record, options);
+  }
+
+  /** Start a validated RPC call (`crates/data-api::plan_rpc` parity). */
+  rpc(fnName: string, args: readonly unknown[] = []): RpcBuilder {
+    return new RpcBuilder(fnName, args);
   }
 
   /** Perform a request. Never places the API key in the URL, errors, or logs. */

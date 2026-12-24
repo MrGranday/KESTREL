@@ -64,8 +64,8 @@ Done when: cap-hit test throttles within overshoot bound.
 
 | Task | Title | Requirements | Depends | Acceptance | Status |
 |---|---|---|---|---|---|
-| P1-E06-T01 | Metering bus (gateway→bus→aggregator→enforcement) + per-project usage | FR-OP-003, ER-CP-010..014 | P1-E03-T01 | Meter reconciles within tolerance | PLANNED |
-| P1-E06-T02 | Hard spend caps + plan limits + quota headers (`429` + `Retry-After`) | ER-CP-010..014, FR-OP-004 | P1-E06-T01 | Cap-hit load test; 0 uncapped overage | PLANNED |
+| P1-E06-T01 | Metering bus (gateway→bus→aggregator→enforcement) + per-project usage | FR-OP-003, ER-CP-010..014 | P1-E03-T01 | Meter reconciles within tolerance | IN-PROGRESS (`crates/metering`: `MeterAggregator` with idempotent `UsageEvent` deduplication ring, integer `ProjectUsage` counters, tenant-isolated `project_ref` keys; 2026-12-24; NATS bus wiring deferred) |
+| P1-E06-T02 | Hard spend caps + plan limits + quota headers (`429` + `Retry-After`) | ER-CP-010..014, FR-OP-004 | P1-E06-T01 | Cap-hit load test; 0 uncapped overage | IN-PROGRESS (`crates/metering`: `ProjectQuota` + `spend_cap_cents` hard-cap enforcement + `QuotaDecision::headers()` with `Retry-After`; 2026-12-24; load test deferred) |
 | P1-E06-T03 | Billing integration (invoice/card sandbox) + usage UI | FR-OP-004/005 | P1-E06-T02 | Sandbox billing tests; dashboard matches metering | PLANNED |
 
 ## E07 — Studio v1 (weeks 10–14)
@@ -75,7 +75,7 @@ Done when: usability test passes.
 | Task | Title | Requirements | Depends | Acceptance | Status |
 |---|---|---|---|---|---|
 | P1-E07-T01 | Table editor + SQL editor (read-only default on prod, row-count guard) + API docs | §6.10, DESIGN_SYSTEM §4/6 | P1-E03-T02 | Keyboard/a11y checks; loading/empty/error/denied states | IN-PROGRESS (Studio v1 core 2026-12-24: semantic light/dark design tokens, App Shell + skip link + landmarks, `Ctrl/Cmd+K` Command Palette, Simple/Developer mode glossary toggle, Table Editor with loading/empty/error/denied states + filter bounds, SQL Editor with production read-only default + missing-WHERE/destructive confirmation dialog, API Docs snippet generator, Security Advisors; 15/15 unit tests + Vite build + lint 0 errors green; live Data API backend wiring deferred) |
-| P1-E07-T02 | Auth users + logs/traces + usage views + onboarding sandbox | FR-OP-001/002, FR-OB-010/011 | P1-E07-T01 | Trace clickable from failed request | PLANNED |
+| P1-E07-T02 | Auth users + logs/traces + usage views + onboarding sandbox | FR-OP-001/002, FR-OB-010/011 | P1-E07-T01 | Trace clickable from failed request | IN-PROGRESS (`apps/studio`: `AuthUsersView`, `LogsTracesView` with clickable request ID -> trace span waterfall, `UsageView` with integer spend-cap/dimension meters, `SettingsView` with key metadata; 18/18 tests green; live API binding deferred) |
 
 ## E08 — Launch gate (weeks 12–16)
 
@@ -83,7 +83,7 @@ Done when: §15.1 checklist satisfied; private beta.
 
 | Task | Title | Requirements | Depends | Acceptance | Status |
 |---|---|---|---|---|---|
-| P1-E08-T01 | Tenant-isolation suite (`tests/isolation`: every endpoint/table/key × wrong tenant × anon × expired) | §13.2, §15 | P1-E03..E06 | Zero known failures (blocking) | IN-PROGRESS (prep only: `packages/test-kit` seeded RNG/clock/synthetic fixtures, 6 tests green; suite itself needs services + DB; merged, branch `task/P1-E08-T01-test-fixtures`) |
+| P1-E08-T01 | Tenant-isolation suite (`tests/isolation`: every endpoint/table/key × wrong tenant × anon × expired) | §13.2, §15 | P1-E03..E06 | Zero known failures (blocking) | IN-PROGRESS (`packages/test-kit` fixtures + `tests/isolation/isolation.test.ts` + `Makefile` `test-isolation` wired for store/HTTP/metering/gateway cross-tenant negative tests; 2026-12-24) |
 | P1-E08-T02 | Load (p95 budgets §12.2) + backup/PITR + restore drill + export | §12.2, FR-DB-008, FR-OP-006 | P1-E02-T02 | RTO/RPO measured; round-trip export passes | PLANNED |
 | P1-E08-T03 | Security review + status page + docs + private beta (20 design partners) | §15.1, §13.2 | P1-E08-T01/T02 | Pen-test scheduled; §15.1 boxes ticked | PLANNED |
 

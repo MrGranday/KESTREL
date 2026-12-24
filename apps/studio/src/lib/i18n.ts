@@ -9,7 +9,8 @@
 
 export type StudioMode = "simple" | "developer";
 
-export type StudioSection = "home" | "tables" | "sql" | "api-docs" | "security";
+export type StudioSection =
+  "home" | "tables" | "sql" | "auth" | "logs" | "usage" | "settings" | "api-docs" | "security";
 
 export interface ModeCopy {
   readonly tablesLabel: string;
@@ -17,6 +18,10 @@ export interface ModeCopy {
   readonly rowPlural: string;
   readonly policyLabel: string;
   readonly sqlLabel: string;
+  readonly authLabel: string;
+  readonly logsLabel: string;
+  readonly usageLabel: string;
+  readonly settingsLabel: string;
   readonly advisorsLabel: string;
   readonly apiDocsLabel: string;
 }
@@ -27,6 +32,10 @@ const SIMPLE_COPY: ModeCopy = {
   rowPlural: "items",
   policyLabel: "Who can see or change this",
   sqlLabel: "Advanced query",
+  authLabel: "Users & sign-in",
+  logsLabel: "Activity",
+  usageLabel: "Usage & spend cap",
+  settingsLabel: "Project settings",
   advisorsLabel: "Safety check",
   apiDocsLabel: "App connection",
 };
@@ -37,6 +46,10 @@ const DEVELOPER_COPY: ModeCopy = {
   rowPlural: "rows",
   policyLabel: "RLS policy",
   sqlLabel: "SQL editor",
+  authLabel: "Auth users",
+  logsLabel: "Logs & traces",
+  usageLabel: "Usage & billing",
+  settingsLabel: "Settings",
   advisorsLabel: "Security advisors",
   apiDocsLabel: "API docs",
 };

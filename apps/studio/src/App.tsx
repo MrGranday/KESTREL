@@ -1,15 +1,25 @@
 import { useEffect, useState } from "react";
 import { ApiDocsView } from "./components/ApiDocsView.tsx";
+import { AuthUsersView } from "./components/AuthUsersView.tsx";
 import { CommandPalette } from "./components/CommandPalette.tsx";
+import { LogsTracesView } from "./components/LogsTracesView.tsx";
 import { SecurityAdvisorsView } from "./components/SecurityAdvisorsView.tsx";
+import { SettingsView } from "./components/SettingsView.tsx";
 import { SqlEditor } from "./components/SqlEditor.tsx";
 import { TableEditor } from "./components/TableEditor.tsx";
+import { UsageView } from "./components/UsageView.tsx";
 import { DEFAULT_COMMANDS } from "./lib/command-palette.ts";
 import type { PaletteCommand } from "./lib/command-palette.ts";
 import { fetchHealth, parseBaseUrl } from "./lib/health.ts";
 import type { StudioMode, StudioSection } from "./lib/i18n.ts";
 import { STUDIO_STRINGS, copyForMode } from "./lib/i18n.ts";
 import type { TableMeta } from "./lib/table-browser.ts";
+import type {
+  AuthUserRecord,
+  KeyMetadataView,
+  RequestLogEntry,
+  UsageMetric,
+} from "./lib/telemetry-views.ts";
 
 type HealthState =
   | { readonly kind: "loading" }
@@ -38,6 +48,100 @@ const SAMPLE_TABLES: readonly TableMeta[] = [
       { name: "actor", type: "text", nullable: false, isPrimaryKey: false },
       { name: "action", type: "text", nullable: false, isPrimaryKey: false },
     ],
+  },
+];
+
+const SAMPLE_USERS: readonly AuthUserRecord[] = [
+  {
+    id: "usr_019412a00001",
+    email: "alice@example.com",
+    role: "authenticated",
+    mfaEnabled: true,
+    status: "active",
+    lastSignInIso: "2026-12-24T09:15:00Z",
+  },
+  {
+    id: "usr_019412a00002",
+    email: "bob@example.com",
+    role: "authenticated",
+    mfaEnabled: false,
+    status: "active",
+    lastSignInIso: "2026-12-23T18:40:00Z",
+  },
+];
+
+const SAMPLE_LOGS: readonly RequestLogEntry[] = [
+  {
+    requestId: "req_019412a00010",
+    traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
+    method: "GET",
+    path: "/rest/v1/items?limit=25",
+    statusCode: 200,
+    durationMs: 12,
+    timestampIso: "2026-12-24T10:12:00Z",
+    spans: [
+      { spanId: "sp_1", service: "gateway", operation: "verify_key", durationMs: 2, status: "ok" },
+      {
+        spanId: "sp_2",
+        service: "data-api",
+        operation: "plan_and_exec",
+        durationMs: 4,
+        status: "ok",
+      },
+      { spanId: "sp_3", service: "postgres", operation: "select_rls", durationMs: 6, status: "ok" },
+    ],
+  },
+  {
+    requestId: "req_019412a00011",
+    traceId: "7b21a4c890123456789abcdef0123456",
+    method: "POST",
+    path: "/rest/v1/items",
+    statusCode: 403,
+    durationMs: 8,
+    timestampIso: "2026-12-24T10:14:30Z",
+    errorCode: "policy.denied",
+    spans: [
+      { spanId: "sp_4", service: "gateway", operation: "verify_key", durationMs: 2, status: "ok" },
+      {
+        spanId: "sp_5",
+        service: "postgres",
+        operation: "rls_check",
+        durationMs: 6,
+        status: "error",
+      },
+    ],
+  },
+];
+
+const SAMPLE_USAGE: readonly UsageMetric[] = [
+  { id: "requests", label: "API Requests", used: 42_500, limit: 100_000, unit: "requests" },
+  {
+    id: "egress",
+    label: "Egress Bandwidth",
+    used: 850_000_000,
+    limit: 1_000_000_000,
+    unit: "bytes",
+  },
+  { id: "db", label: "Database Storage", used: 120_000_000, limit: 500_000_000, unit: "bytes" },
+  { id: "mau", label: "Auth Monthly Active Users", used: 120, limit: 10_000, unit: "users" },
+];
+
+const SAMPLE_KEYS: readonly KeyMetadataView[] = [
+  {
+    id: "key_019412a00001",
+    name: "web-client",
+    kind: "publishable",
+    prefix: "sb_publishable_a1b2",
+    status: "active",
+    createdAtIso: "2026-12-20T12:00:00Z",
+  },
+  {
+    id: "key_019412a00002",
+    name: "backend-worker",
+    kind: "secret",
+    prefix: "sb_secret_c3d4",
+    status: "active",
+    createdAtIso: "2026-12-20T12:05:00Z",
   },
 ];
 
@@ -130,8 +234,12 @@ export function App(): React.JSX.Element {
     { id: "home", label: "Project Home" },
     { id: "tables", label: copy.tablesLabel },
     { id: "sql", label: copy.sqlLabel },
+    { id: "auth", label: copy.authLabel },
+    { id: "logs", label: copy.logsLabel },
+    { id: "usage", label: copy.usageLabel },
     { id: "api-docs", label: copy.apiDocsLabel },
     { id: "security", label: copy.advisorsLabel },
+    { id: "settings", label: copy.settingsLabel },
   ];
 
   return (
@@ -241,6 +349,23 @@ export function App(): React.JSX.Element {
 
         {section === "api-docs" && base !== null && (
           <ApiDocsView mode={mode} baseUrl={base} tables={SAMPLE_TABLES} />
+        )}
+
+        {section === "auth" && <AuthUsersView mode={mode} users={SAMPLE_USERS} />}
+
+        {section === "logs" && <LogsTracesView mode={mode} logs={SAMPLE_LOGS} />}
+
+        {section === "usage" && (
+          <UsageView mode={mode} metrics={SAMPLE_USAGE} spendCents={1250} spendCapCents={2500} />
+        )}
+
+        {section === "settings" && (
+          <SettingsView
+            mode={mode}
+            projectRef="abcdefghijklmnopqrst"
+            region="eu-central-1"
+            keys={SAMPLE_KEYS}
+          />
         )}
 
         {section === "security" && <SecurityAdvisorsView mode={mode} tables={SAMPLE_TABLES} />}

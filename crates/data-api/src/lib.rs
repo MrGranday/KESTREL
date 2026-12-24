@@ -31,6 +31,8 @@
 //! against real Postgres. No DB, no network, no auth decisions here — and no
 //! new dependencies (std-only, SEC-SC-01).
 
+pub mod http;
+
 /// Postgres `NAMEDATALEN - 1`: identifiers longer than this cannot exist.
 pub const MAX_IDENTIFIER_LEN: usize = 63;
 /// Max columns per planned statement (bounded serialise groundwork).

@@ -802,3 +802,41 @@ export class BulkInsertBuilder<Row extends object> {
     };
   }
 }
+
+export const MAX_RPC_PARAMS = 32;
+
+export interface RpcDescriptor {
+  readonly function: string;
+  readonly args: readonly unknown[];
+}
+
+/**
+ * Validated stored-function (RPC) call descriptor mirroring `crates/data-api::plan_rpc`.
+ */
+export class RpcBuilder {
+  private readonly fnName: string;
+  private readonly fnArgs: readonly unknown[];
+
+  constructor(fnName: string, args: readonly unknown[] = []) {
+    checkIdentifier(fnName, "function");
+    const candidate: unknown = args;
+    if (!Array.isArray(candidate) || args.length > MAX_RPC_PARAMS) {
+      throw invalidResource(`rpc args must be an array of at most ${MAX_RPC_PARAMS} values.`);
+    }
+    try {
+      JSON.stringify(args);
+    } catch {
+      throw invalidResource("rpc args must be JSON-serializable.");
+    }
+    this.fnName = fnName;
+    this.fnArgs = [...args];
+  }
+
+  /** Validate and return a fresh RPC descriptor. */
+  build(): RpcDescriptor {
+    return {
+      function: this.fnName,
+      args: [...this.fnArgs],
+    };
+  }
+}

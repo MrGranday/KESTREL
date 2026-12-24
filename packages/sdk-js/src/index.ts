@@ -24,8 +24,10 @@ export type { ClientConfig, HttpMethod, RequestOptions, SdkResponse } from "./cl
 export {
   BulkInsertBuilder,
   FILTER_OPERATORS,
+  MAX_RPC_PARAMS,
   MUTATION_OPERATIONS,
   MutationBuilder,
+  RpcBuilder,
   SORT_DIRECTIONS,
   SelectBuilder,
   UpsertBuilder,
@@ -41,6 +43,7 @@ export type {
   MutationOperation,
   ResourceFilter,
   ResourceOrder,
+  RpcDescriptor,
   SelectDescriptor,
   SortDirection,
   TableSchema,

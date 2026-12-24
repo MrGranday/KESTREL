@@ -33,8 +33,9 @@ test-integration:
 	if exist services\\control-plane\\package.json (cd services\\control-plane && npm run migrate && npm run test:integration) else (echo "control-plane: no package.json yet (PLANNED)")
 
 test-isolation:
-	@echo "NOT IMPLEMENTED: tests/isolation suite (SEC-TEN-05). Must be zero-failure gate before Tier S launch."
-	@exit 1
+	cargo test -p kestrel-metering sec_ten_03
+	cargo test -p kestrel-gateway sec_ten_01
+	node --test tests\isolation\isolation.test.ts
 
 test-contract:
 	cargo test -p kestrel-common shared_contract_fixture

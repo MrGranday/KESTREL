@@ -6,3 +6,4 @@
 //! without duplicating parsing or hashing rules.
 
 pub mod auth;
+pub mod context;

@@ -265,4 +265,11 @@ await describe("typed select builder (FR-DX-002)", async () => {
     // @ts-expect-error - unknown columns must not typecheck (and fail closed at runtime)
     assert.throws(() => builder.select("nope"), /client\.invalid_config/);
   });
+
+  await it("fr_api_002__rpc_builder_validates_function_and_args", () => {
+    const desc = client().rpc("get_profile", ["u_1", 42]).build();
+    assert.deepEqual(desc, { function: "get_profile", args: ["u_1", 42] });
+    assert.throws(() => client().rpc("BadName"), /client\.invalid_config/);
+    assert.throws(() => client().rpc("ping", new Array(33).fill(1)), /client\.invalid_config/);
+  });
 });

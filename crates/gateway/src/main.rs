@@ -2,17 +2,19 @@
 //! Gateway stub — P1-E01-T01 (SRS §16.3 weeks 4–5), key checks + rate limits P1-E03-T01.
 //! Serves `/health` with `x-request-id`. The request line itself is gated
 //! first (listed method + HTTP/1.x, else 400 `gateway.bad_request`).
-//! Unknown routes → 404 structured
-//! error (SRS §11.4); a present-but-malformed `apikey` header → 400
-//! `gateway.invalid_key` (FR-API-013, fail closed); over-limit callers →
-//! 429 `gateway.rate_limited` with `Retry-After` (SEC-CODE-07). No proxying,
-//! no JWT, no caps yet — those arrive in P1-E02+. Std-only HTTP (no new
-//! deps, SEC-SC-01).
+//! Unknown routes → 404 structured error (SRS §11.4); a present-but-malformed
+//! `apikey` header → 400 `gateway.invalid_key` (FR-API-013, fail closed);
+//! protected service namespaces require host-bound API-key verification
+//! against the bounded cache (empty until control-plane sync exists, so they
+//! fail closed); over-limit callers → 429 `gateway.rate_limited` with
+//! `Retry-After` (SEC-CODE-07). No proxying, no JWT, no caps yet — those
+//! arrive in later slices. HTTP handling stays std-only in this binary.
 
 mod limits;
 
 use kestrel_common::error::KestrelError;
 use kestrel_common::telemetry::{new_request_id, REQUEST_ID_HEADER};
+use kestrel_gateway::auth::{KeyAuthError, KeyCache, VerifiedKey, MAX_KEY_CACHE_ENTRIES};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 
@@ -107,22 +109,102 @@ fn header_value<'a>(request: &'a str, name: &str) -> Option<&'a str> {
     None
 }
 
+/// Service namespaces exposed by the gateway (SRS §19.1). Requests under
+/// these bases require a verified project API key before any upstream work.
+const PROTECTED_SERVICE_BASES: [&str; 9] = [
+    "/rest/v1",
+    "/graphql/v1",
+    "/auth/v1",
+    "/storage/v1",
+    "/realtime/v1",
+    "/functions/v1",
+    "/search/v1",
+    "/mail/v1",
+    "/kv/v1",
+];
+
+/// Gateway-held verification state. The key cache is intentionally empty
+/// until a control-plane sync exists, so protected requests fail closed.
+struct GatewayAuth {
+    keys: KeyCache,
+    api_domain: String,
+}
+
+impl GatewayAuth {
+    fn from_env() -> Self {
+        Self {
+            keys: KeyCache::new(MAX_KEY_CACHE_ENTRIES)
+                .expect("gateway key cache capacity is valid"),
+            api_domain: std::env::var("KESTREL_API_DOMAIN").unwrap_or_default(),
+        }
+    }
+
+    fn verify(
+        &self,
+        api_key: Option<&str>,
+        host: Option<&str>,
+        user_agent: Option<&str>,
+        now_ms: u64,
+    ) -> Result<VerifiedKey, KeyAuthError> {
+        self.keys.verify(
+            api_key,
+            host.unwrap_or(""),
+            &self.api_domain,
+            user_agent.unwrap_or(""),
+            now_ms,
+        )
+    }
+}
+
+/// Borrowed request metadata needed by routing and authentication.
+struct Inbound<'a> {
+    path: &'a str,
+    host: Option<&'a str>,
+    api_key: Option<&'a str>,
+    user_agent: Option<&'a str>,
+}
+
+/// True when `path` belongs to a protected service namespace, using a path
+/// or query delimiter boundary (so `/rest/v1x` is not treated as `/rest/v1`).
+fn is_protected_path(path: &str) -> bool {
+    PROTECTED_SERVICE_BASES.iter().any(|base| {
+        path.strip_prefix(base).is_some_and(|rest| {
+            rest.is_empty() || matches!(rest.as_bytes().first(), Some(b'/' | b'?' | b'#'))
+        })
+    })
+}
+
+fn unix_time_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(u64::MAX)
+}
+
 /// Decide status + body for a request. Health is public (infrastructure
 /// endpoint, no key semantics) and exempt from rate limiting (liveness must
-/// not depend on quota state). Unknown routes stay 404; a
-/// present-but-malformed key fails closed with 400; a valid secret key from
-/// a browser-looking context is rejected with 401 as defence in depth
-/// (SRS §19.2 — documented non-boundary); denied callers get 429 with a
-/// `Retry-After` hint (docs/standards/CODING_STANDARDS.md §5). The key itself is never
-/// echoed. Pure: fully unit-testable without sockets.
-fn respond(
-    path: &str,
-    api_key: Option<&str>,
-    user_agent: Option<&str>,
+/// not depend on quota state). Protected service routes require host-bound
+/// key verification and fail closed: a malformed key is 400
+/// `gateway.invalid_key`; missing, unknown, wrong-tenant, revoked, expired,
+/// wrong-kind, or browser-guarded keys are uniform 401
+/// `auth.invalid_credentials`. Unknown routes stay 404; existing non-service
+/// paths keep the scaffold key-shape/browser checks. Denied callers get 429
+/// with a `Retry-After` hint (docs/standards/CODING_STANDARDS.md §5). The key
+/// itself is never echoed. Pure: fully unit-testable without sockets.
+fn route_request(
+    inbound: Inbound<'_>,
     rate_ok: bool,
     request_id: &str,
+    auth: &GatewayAuth,
+    now_ms: u64,
 ) -> (&'static str, String, Option<u64>) {
     use kestrel_common::keys::{guard_secret_key, parse_api_key};
+    let Inbound {
+        path,
+        host,
+        api_key,
+        user_agent,
+    } = inbound;
     if path == "/health" || path == "/healthz" {
         return ("200 OK", health_body(request_id), None);
     }
@@ -134,6 +216,18 @@ fn respond(
             rate_limited_body(request_id),
             Some(1),
         );
+    }
+    if is_protected_path(path) {
+        return match auth.verify(api_key, host, user_agent, now_ms) {
+            // Authentication succeeded; upstream proxying is the next slice.
+            Ok(_) => ("404 Not Found", not_found_body(request_id), None),
+            Err(KeyAuthError::MalformedKey) => {
+                ("400 Bad Request", invalid_key_body(request_id), None)
+            }
+            Err(KeyAuthError::InvalidCredentials) => {
+                ("401 Unauthorized", unauthorized_body(request_id), None)
+            }
+        };
     }
     match api_key {
         Some(key) => match parse_api_key(key) {
@@ -171,13 +265,14 @@ fn main() {
     // load validation later (SRS §12); strict until then (fail closed).
     let limits = limits::LimitConfig::new(100, 10).expect("scaffold limits valid");
     let mut limiter = limits::Limiter::new(limits);
+    let auth = GatewayAuth::from_env();
     for stream in listener.incoming() {
         let mut stream = match stream {
             Ok(s) => s,
             Err(_) => continue,
         };
         // A failed connection never takes down the loop (fail closed).
-        let _ = handle_stream(&mut stream, &mut limiter, READ_TIMEOUT);
+        let _ = handle_stream(&mut stream, &mut limiter, &auth, READ_TIMEOUT);
     }
 }
 
@@ -212,6 +307,7 @@ fn is_headers_complete(buf: &[u8]) -> bool {
 fn handle_stream(
     stream: &mut std::net::TcpStream,
     limiter: &mut limits::Limiter,
+    auth: &GatewayAuth,
     read_timeout: std::time::Duration,
 ) -> std::io::Result<()> {
     stream.set_read_timeout(Some(read_timeout))?;
@@ -237,6 +333,7 @@ fn handle_stream(
         let resp = response_text("400 Bad Request", &body, &request_id, None);
         return stream.write_all(resp.as_bytes());
     };
+    let host = header_value(&req, "host");
     let api_key = header_value(&req, "apikey");
     let user_agent = header_value(&req, "user-agent");
     // Peer addresses that cannot be read share one fallback bucket:
@@ -246,7 +343,18 @@ fn handle_stream(
         .map(|addr| addr.ip().to_string())
         .unwrap_or_else(|_| "unknown-peer".to_string());
     let rate_ok = limiter.check(&peer, std::time::Instant::now());
-    let (status, body, retry_after) = respond(path, api_key, user_agent, rate_ok, &request_id);
+    let (status, body, retry_after) = route_request(
+        Inbound {
+            path,
+            host,
+            api_key,
+            user_agent,
+        },
+        rate_ok,
+        &request_id,
+        auth,
+        unix_time_ms(),
+    );
     let resp = response_text(status, &body, &request_id, retry_after);
     stream.write_all(resp.as_bytes())
 }
@@ -255,6 +363,79 @@ fn handle_stream(
 #[allow(non_snake_case)] // docs/standards/TESTING.md §2: test names embed requirement IDs (e.g. `fr_db_003__...`)
 mod tests {
     use super::*;
+    use kestrel_common::keys::ApiKeyKind;
+    use kestrel_gateway::auth::{hash_api_key, KeyState};
+
+    const API_DOMAIN: &str = "api.example.com";
+    const PROJECT_REF: &str = "abcdefghij1234567890";
+    const OTHER_REF: &str = "zyxwvutsrq0987654321";
+    const PUBLISHABLE: &str = "sb_publishable_0123456789abcdefghijklmnopqrstuv";
+    const SECRET: &str = "sb_secret_ZYXWVUTSRQPONMLKJIHGFEDCBAzyxwvu";
+
+    fn empty_auth() -> GatewayAuth {
+        GatewayAuth {
+            keys: KeyCache::new(16).expect("test cache capacity"),
+            api_domain: API_DOMAIN.to_owned(),
+        }
+    }
+
+    fn auth_with(entries: &[(&str, &str, ApiKeyKind, KeyState)]) -> GatewayAuth {
+        let mut auth = empty_auth();
+        for (token, project_ref, kind, state) in entries {
+            let digest = hash_api_key(token).expect("test key hash");
+            auth.keys
+                .insert(&digest, project_ref, *kind, *state)
+                .expect("valid test key cache entry");
+        }
+        auth
+    }
+
+    fn default_auth() -> GatewayAuth {
+        auth_with(&[
+            (
+                PUBLISHABLE,
+                PROJECT_REF,
+                ApiKeyKind::Publishable,
+                KeyState::Active,
+            ),
+            (SECRET, PROJECT_REF, ApiKeyKind::Secret, KeyState::Active),
+        ])
+    }
+
+    fn project_host(project_ref: &str) -> String {
+        format!("{project_ref}.{API_DOMAIN}")
+    }
+
+    fn inbound<'a>(
+        path: &'a str,
+        host: Option<&'a str>,
+        api_key: Option<&'a str>,
+        user_agent: Option<&'a str>,
+    ) -> Inbound<'a> {
+        Inbound {
+            path,
+            host,
+            api_key,
+            user_agent,
+        }
+    }
+
+    fn respond(
+        path: &str,
+        api_key: Option<&str>,
+        user_agent: Option<&str>,
+        rate_ok: bool,
+        request_id: &str,
+    ) -> (&'static str, String, Option<u64>) {
+        let auth = empty_auth();
+        route_request(
+            inbound(path, Some("host"), api_key, user_agent),
+            rate_ok,
+            request_id,
+            &auth,
+            0,
+        )
+    }
 
     #[test]
     fn p1_e01__health_body_carries_request_id() {
@@ -395,7 +576,8 @@ mod tests {
             .write_all(b"GET /health HTTP/1.1\r\nHost: h\r\n\r\n")
             .expect("client write");
         let mut limiter = test_limiter();
-        handle_stream(&mut server, &mut limiter, READ_TIMEOUT).expect("serve health");
+        let auth = empty_auth();
+        handle_stream(&mut server, &mut limiter, &auth, READ_TIMEOUT).expect("serve health");
         // Production closes the connection after each response
         // (`connection: close`: the accept-loop drops `stream`). Drop the
         // server side here so the client's `read_to_end` sees EOF instead
@@ -420,9 +602,10 @@ mod tests {
             .expect("client shutdown write");
         drop(client);
         let mut limiter = test_limiter();
+        let auth = empty_auth();
         // Zero-byte read: not an error, no panic, no response attempted —
         // the loop just moves on.
-        handle_stream(&mut server, &mut limiter, READ_TIMEOUT).expect("gone away is Ok");
+        handle_stream(&mut server, &mut limiter, &auth, READ_TIMEOUT).expect("gone away is Ok");
     }
 
     #[test]
@@ -431,10 +614,12 @@ mod tests {
         // Client sends nothing: the server must stop waiting (slowloris
         // protection) instead of holding the connection forever.
         let mut limiter = test_limiter();
+        let auth = empty_auth();
         let start = std::time::Instant::now();
         let outcome = handle_stream(
             &mut server,
             &mut limiter,
+            &auth,
             std::time::Duration::from_millis(100),
         );
         assert!(outcome.is_err(), "expected timeout error, got {outcome:?}");
@@ -480,8 +665,8 @@ mod tests {
         assert!(body.contains("\"retryable\":false"), "{body}");
     }
 
-    /// Full round trip for one raw request: write, serve, close, read.
-    fn roundtrip(raw: &[u8]) -> String {
+    /// Full round trip for one raw request with an injectable key cache.
+    fn roundtrip_with_auth(raw: &[u8], auth: &GatewayAuth) -> String {
         use std::io::{Read, Write};
         let (mut client, mut server) = loopback_pair();
         client
@@ -489,11 +674,17 @@ mod tests {
             .expect("client timeout");
         client.write_all(raw).expect("client write");
         let mut limiter = test_limiter();
-        handle_stream(&mut server, &mut limiter, READ_TIMEOUT).expect("serve");
+        handle_stream(&mut server, &mut limiter, auth, READ_TIMEOUT).expect("serve");
         drop(server);
         let mut resp = Vec::new();
         client.read_to_end(&mut resp).expect("client read");
         String::from_utf8_lossy(&resp).into_owned()
+    }
+
+    /// Full round trip for one raw request: write, serve, close, read.
+    fn roundtrip(raw: &[u8]) -> String {
+        let auth = empty_auth();
+        roundtrip_with_auth(raw, &auth)
     }
 
     #[test]
@@ -542,5 +733,276 @@ mod tests {
         let text = roundtrip(&flood);
         assert!(text.contains("413 Payload Too Large"), "{text}");
         assert!(text.contains("gateway.payload_too_large"), "{text}");
+    }
+
+    #[test]
+    fn fr_api_001__protected_service_prefix_matrix() {
+        for protected in [
+            "/rest/v1",
+            "/rest/v1/",
+            "/rest/v1/todos",
+            "/rest/v1?select=*",
+            "/graphql/v1",
+            "/auth/v1/token",
+            "/storage/v1/object",
+            "/realtime/v1",
+            "/functions/v1/hello",
+            "/search/v1",
+            "/mail/v1/send",
+            "/kv/v1/item",
+        ] {
+            assert!(is_protected_path(protected), "{protected}");
+        }
+        for open in [
+            "/",
+            "/health",
+            "/healthz",
+            "/rest",
+            "/rest/v1x",
+            "/rest/v1-x",
+            "/rest/v10/todos",
+            "/REST/v1/todos",
+            "/v1/nope",
+        ] {
+            assert!(!is_protected_path(open), "{open}");
+        }
+    }
+
+    #[test]
+    fn fr_api_004__protected_route_direct_bypass_and_wrong_tenant_fail_closed() {
+        let auth = default_auth();
+        let host = project_host(PROJECT_REF);
+        let other_host = project_host(OTHER_REF);
+        let path = "/rest/v1/todos";
+        let curl = Some("curl/8.0.1");
+        let browser = Some("Mozilla/5.0 (Windows NT 10.0) Chrome/120.0");
+
+        let cases: [(Inbound<'_>, &str, &str, &str); 8] = [
+            (
+                inbound(path, Some(&host), None, curl),
+                "401 Unauthorized",
+                "auth.invalid_credentials",
+                "req_missing",
+            ),
+            (
+                inbound(path, Some(&host), Some("bearer junk"), curl),
+                "400 Bad Request",
+                "gateway.invalid_key",
+                "req_malformed",
+            ),
+            (
+                inbound(
+                    path,
+                    Some(&host),
+                    Some("sb_publishable_unknown_valid_shape"),
+                    curl,
+                ),
+                "401 Unauthorized",
+                "auth.invalid_credentials",
+                "req_unknown",
+            ),
+            (
+                inbound(path, Some(&host), Some(SECRET), browser),
+                "401 Unauthorized",
+                "auth.invalid_credentials",
+                "req_browser",
+            ),
+            (
+                inbound(path, Some(&other_host), Some(PUBLISHABLE), curl),
+                "401 Unauthorized",
+                "auth.invalid_credentials",
+                "req_wrong_tenant",
+            ),
+            (
+                inbound(path, Some(&other_host), Some(SECRET), curl),
+                "401 Unauthorized",
+                "auth.invalid_credentials",
+                "req_wrong_tenant_secret",
+            ),
+            (
+                inbound(path, None, Some(PUBLISHABLE), curl),
+                "401 Unauthorized",
+                "auth.invalid_credentials",
+                "req_missing_host",
+            ),
+            (
+                inbound(
+                    path,
+                    Some("abcdefghij1234567890.api.example.com.evil"),
+                    Some(PUBLISHABLE),
+                    curl,
+                ),
+                "401 Unauthorized",
+                "auth.invalid_credentials",
+                "req_alias",
+            ),
+        ];
+
+        for (request, expected_status, expected_code, request_id) in cases {
+            let (status, body, retry_after) = route_request(request, true, request_id, &auth, 0);
+            assert_eq!(status, expected_status, "{request_id}: {body}");
+            assert!(body.contains(expected_code), "{request_id}: {body}");
+            assert!(body.contains(request_id), "{request_id}: {body}");
+            assert_eq!(retry_after, None);
+            assert!(!body.contains(PUBLISHABLE), "{request_id}: {body}");
+            assert!(!body.contains(SECRET), "{request_id}: {body}");
+        }
+
+        let (status, body, retry_after) = route_request(
+            inbound(path, Some(&host), Some(PUBLISHABLE), curl),
+            true,
+            "req_valid_publishable",
+            &auth,
+            0,
+        );
+        assert_eq!(status, "404 Not Found");
+        assert!(body.contains("gateway.not_found"), "{body}");
+        assert_eq!(retry_after, None);
+
+        let (status, body, _) = route_request(
+            inbound(path, Some(&host), Some(SECRET), curl),
+            true,
+            "req_valid_secret",
+            &auth,
+            0,
+        );
+        assert_eq!(status, "404 Not Found");
+        assert!(body.contains("gateway.not_found"), "{body}");
+
+        let empty = empty_auth();
+        let (status, body, _) = route_request(
+            inbound(path, Some(&host), Some(PUBLISHABLE), curl),
+            true,
+            "req_empty_cache",
+            &empty,
+            0,
+        );
+        assert_eq!(status, "401 Unauthorized");
+        assert!(body.contains("auth.invalid_credentials"), "{body}");
+    }
+
+    #[test]
+    fn fr_api_007__protected_route_enforces_revocation_grace_and_dns_host_binding() {
+        let curl = Some("curl/8.0.1");
+        let path = "/rest/v1/todos";
+        let host = project_host(PROJECT_REF);
+        let upper_port_host = format!(
+            "{}.{}:443",
+            PROJECT_REF.to_ascii_uppercase(),
+            API_DOMAIN.to_ascii_uppercase()
+        );
+
+        let active = auth_with(&[(SECRET, PROJECT_REF, ApiKeyKind::Secret, KeyState::Active)]);
+        let (status, _, _) = route_request(
+            inbound(path, Some(&upper_port_host), Some(SECRET), curl),
+            true,
+            "req_dns",
+            &active,
+            0,
+        );
+        assert_eq!(status, "404 Not Found");
+
+        let revoking = auth_with(&[(
+            SECRET,
+            PROJECT_REF,
+            ApiKeyKind::Secret,
+            KeyState::Retiring {
+                grace_until_ms: 1_000,
+            },
+        )]);
+        let (status, _, _) = route_request(
+            inbound(path, Some(&host), Some(SECRET), curl),
+            true,
+            "req_grace_ok",
+            &revoking,
+            1_000,
+        );
+        assert_eq!(status, "404 Not Found");
+        let (status, body, _) = route_request(
+            inbound(path, Some(&host), Some(SECRET), curl),
+            true,
+            "req_grace_expired",
+            &revoking,
+            1_001,
+        );
+        assert_eq!(status, "401 Unauthorized");
+        assert!(body.contains("auth.invalid_credentials"), "{body}");
+        assert!(!body.contains(SECRET), "{body}");
+
+        let revoked = auth_with(&[(
+            PUBLISHABLE,
+            PROJECT_REF,
+            ApiKeyKind::Publishable,
+            KeyState::Revoked,
+        )]);
+        let (status, body, _) = route_request(
+            inbound(path, Some(&host), Some(PUBLISHABLE), curl),
+            true,
+            "req_revoked",
+            &revoked,
+            0,
+        );
+        assert_eq!(status, "401 Unauthorized");
+        assert!(body.contains("auth.invalid_credentials"), "{body}");
+    }
+
+    #[test]
+    fn fr_api_004__rate_limit_precedes_protected_auth_but_not_health() {
+        let auth = default_auth();
+        let host = project_host(PROJECT_REF);
+        let (status, body, retry_after) = route_request(
+            inbound("/rest/v1/todos", Some(&host), Some(PUBLISHABLE), None),
+            false,
+            "req_limited",
+            &auth,
+            0,
+        );
+        assert_eq!(status, "429 Too Many Requests");
+        assert!(body.contains("gateway.rate_limited"), "{body}");
+        assert_eq!(retry_after, Some(1));
+
+        let (status, _, retry_after) = route_request(
+            inbound("/health", None, None, None),
+            false,
+            "req_health",
+            &auth,
+            0,
+        );
+        assert_eq!(status, "200 OK");
+        assert_eq!(retry_after, None);
+    }
+
+    #[test]
+    fn fr_api_004__http_loopback_protected_route_binds_host_and_key() {
+        let auth = default_auth();
+        let host = project_host(PROJECT_REF);
+        let other_host = project_host(OTHER_REF);
+
+        let valid = format!(
+            "GET /rest/v1/todos HTTP/1.1\r\nHost: {host}\r\napikey: {PUBLISHABLE}\r\nUser-Agent: curl/8.0.1\r\n\r\n"
+        );
+        let text = roundtrip_with_auth(valid.as_bytes(), &auth);
+        assert!(text.contains("404 Not Found"), "{text}");
+        assert!(text.contains("gateway.not_found"), "{text}");
+        assert!(!text.contains(PUBLISHABLE), "{text}");
+
+        let missing_key = format!("GET /rest/v1/todos HTTP/1.1\r\nHost: {host}\r\n\r\n");
+        let text = roundtrip_with_auth(missing_key.as_bytes(), &auth);
+        assert!(text.contains("401 Unauthorized"), "{text}");
+        assert!(text.contains("auth.invalid_credentials"), "{text}");
+
+        let wrong_tenant = format!(
+            "GET /rest/v1/todos HTTP/1.1\r\nHost: {other_host}\r\napikey: {PUBLISHABLE}\r\nUser-Agent: curl/8.0.1\r\n\r\n"
+        );
+        let text = roundtrip_with_auth(wrong_tenant.as_bytes(), &auth);
+        assert!(text.contains("401 Unauthorized"), "{text}");
+        assert!(text.contains("auth.invalid_credentials"), "{text}");
+        assert!(!text.contains(PUBLISHABLE), "{text}");
+
+        let malformed_line =
+            format!("FOO /rest/v1/todos HTTP/1.1\r\nHost: {host}\r\napikey: {PUBLISHABLE}\r\n\r\n");
+        let text = roundtrip_with_auth(malformed_line.as_bytes(), &auth);
+        assert!(text.contains("400 Bad Request"), "{text}");
+        assert!(text.contains("gateway.bad_request"), "{text}");
     }
 }

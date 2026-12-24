@@ -31,7 +31,7 @@
  */
 
 import { parseSource, stripComments, tokenize } from "./parse.ts";
-import type { ParsedPolicy, ParsedView } from "./parse.ts";
+import type { ParsedFunction, ParsedPolicy, ParsedView } from "./parse.ts";
 
 const MAX_STATEMENT_LENGTH = 1_048_576;
 const MAX_DEFS = 1000;
@@ -48,6 +48,7 @@ export type RuleId =
   | "user-metadata"
   | "unwrapped-uid"
   | "missing-leading-index"
+  | "security-definer-without-search-path"
   | "view-without-security-invoker";
 
 export type Severity = "error" | "warning";
@@ -102,7 +103,10 @@ function tableOf(statement: string): string | undefined {
   // Regex path misses quoted/odd names (`ON "my table"`): the focused
   // parser reads real identifiers. Null (unparseable) keeps undefined.
   const parsed = parseSource(statement);
-  return parsed?.table ?? undefined;
+  if (parsed?.kind === "policy" || parsed?.kind === "view") {
+    return parsed.table ?? undefined;
+  }
+  return undefined;
 }
 
 function isCreatePolicy(statement: string): boolean {
@@ -113,6 +117,13 @@ function isCreateView(statement: string): boolean {
   // Flat alternatives (not `(or\s+replace\s+)?`) to stay linear-time.
   return (
     /\bcreate\s+view\b/i.test(statement) || /\bcreate\s+or\s+replace\s+view\b/i.test(statement)
+  );
+}
+
+function isCreateFunction(statement: string): boolean {
+  return (
+    /\bcreate\s+function\b/i.test(statement) ||
+    /\bcreate\s+or\s+replace\s+function\b/i.test(statement)
   );
 }
 
@@ -144,6 +155,62 @@ function unparsedHasWithCheck(statement: string): boolean {
     }
   }
   return false;
+}
+
+interface FunctionSecurity {
+  readonly securityDefiner: boolean;
+  readonly searchPath: string | null;
+}
+
+/**
+ * Token-safe SECURITY DEFINER/search_path scan for parser-unmodeled function
+ * shapes. Stops at SQL-standard body markers so body identifiers are ignored.
+ */
+function unparsedFunctionSecurity(statement: string): FunctionSecurity {
+  const tokens = tokenize(statement);
+  if (tokens === null) {
+    return {
+      securityDefiner: /\bsecurity\s+definer\b/i.test(statement),
+      searchPath: /\bset\s+search_path\s*(?:=|to)\s*''/i.test(statement) ? "" : null,
+    };
+  }
+  let securityDefiner = false;
+  let searchPath: string | null = null;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens.at(i);
+    if (token?.kind !== "word") {
+      continue;
+    }
+    const word = token.text.toLowerCase();
+    const next = tokens.at(i + 1);
+    if (word === "return") {
+      break;
+    }
+    if (word === "begin" && next?.kind === "word" && next.text.toLowerCase() === "atomic") {
+      break;
+    }
+    if (word === "security" && next?.kind === "word" && next.text.toLowerCase() === "definer") {
+      securityDefiner = true;
+    }
+    if (word === "set" && next?.kind === "word" && next.text.toLowerCase() === "search_path") {
+      let k = i + 2;
+      const operator = tokens.at(k);
+      if (
+        (operator?.kind === "punct" && operator.text === "=") ||
+        (operator?.kind === "word" && operator.text.toLowerCase() === "to")
+      ) {
+        k++;
+      }
+      const value = tokens.at(k);
+      if (
+        value !== undefined &&
+        (value.kind === "string" || value.kind === "quoted" || value.kind === "word")
+      ) {
+        searchPath = value.text;
+      }
+    }
+  }
+  return { securityDefiner, searchPath };
 }
 
 /** True when every auth.uid() call is wrapped as `(select auth.uid())`. */
@@ -547,6 +614,29 @@ function lintViewStatement(statement: string, parsed: ParsedView | null): Findin
   ];
 }
 
+function functionFindings(
+  securityDefiner: boolean,
+  searchPath: string | null,
+  table?: string,
+): Finding[] {
+  if (!securityDefiner || searchPath === "") {
+    return [];
+  }
+  return [
+    {
+      rule: "security-definer-without-search-path",
+      severity: "error",
+      message:
+        "SECURITY DEFINER function must pin SET search_path = ''; a caller-controlled search_path can redirect object resolution.",
+      table,
+    },
+  ];
+}
+
+function lintParsedFunction(parsed: ParsedFunction): Finding[] {
+  return functionFindings(parsed.securityDefiner, parsed.searchPath, parsed.name ?? undefined);
+}
+
 /**
  * Lint one SQL statement. Returns findings (possibly empty — see the
  * header note on what empty does and does not mean).
@@ -560,10 +650,17 @@ export function lintSql(value: unknown): Finding[] {
   if (parsed?.kind === "policy") {
     return lintPolicyStatement(statement, parsed);
   }
+  if (parsed?.kind === "function") {
+    return lintParsedFunction(parsed);
+  }
   // Parser could not model it: text heuristics decide (fail closed to the
   // pre-parser behavior, never to "no findings").
   if (isCreateView(statement)) {
     return lintViewStatement(statement, null);
+  }
+  if (isCreateFunction(statement)) {
+    const security = unparsedFunctionSecurity(statement);
+    return functionFindings(security.securityDefiner, security.searchPath);
   }
   if (!isCreatePolicy(statement)) {
     return [];

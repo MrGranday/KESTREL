@@ -180,6 +180,73 @@ await describe("missing-with-check rule (FR-PS-001 static rules)", async () => {
   });
 });
 
+await describe("security-definer search_path rule (FR-PS-001 static rules)", async () => {
+  await it("flags_security_definer_without_empty_search_path", () => {
+    for (const sql of [
+      "CREATE FUNCTION public.f() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN RETURN NEW; END; $$;",
+      "CREATE OR REPLACE FUNCTION public.f() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$ BEGIN RETURN NEW; END; $$;",
+      "CREATE FUNCTION f() RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS 'SELECT 1';",
+    ]) {
+      assert.ok(rulesOf(sql).includes("security-definer-without-search-path"), sql);
+    }
+    for (const sql of [
+      "CREATE FUNCTION public.f() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER AS $$ BEGIN RETURN NEW; END; $$;",
+      "CREATE FUNCTION public.f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$;",
+    ]) {
+      assert.ok(!rulesOf(sql).includes("security-definer-without-search-path"), sql);
+    }
+  });
+
+  await it("accepts_pinned_empty_search_path_in_any_option_order", () => {
+    for (const sql of [
+      "CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$ BEGIN RETURN NEW; END; $$;",
+      "CREATE OR REPLACE FUNCTION f() RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path TO '' AS 'SELECT 1';",
+      "CREATE FUNCTION f() RETURNS void LANGUAGE sql SET search_path = '' SECURITY DEFINER AS $$ SELECT 1 $$;",
+      "CREATE FUNCTION f() RETURNS void LANGUAGE sql SECURITY DEFINER AS $$ SELECT 1 $$ SET search_path = '';",
+    ]) {
+      assert.ok(!rulesOf(sql).includes("security-definer-without-search-path"), sql);
+    }
+  });
+
+  await it("ignores_comments_strings_and_function_names", () => {
+    for (const sql of [
+      "CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER /* SET search_path = '' */ AS $$ BEGIN RETURN NEW; END; $$;",
+      "CREATE FUNCTION f() RETURNS void LANGUAGE sql SECURITY DEFINER AS $$ SELECT 'SET search_path = '''; $$;",
+    ]) {
+      assert.ok(rulesOf(sql).includes("security-definer-without-search-path"), sql);
+    }
+    for (const sql of [
+      'CREATE FUNCTION "security definer"() RETURNS void LANGUAGE sql AS $$ SELECT 1 $$;',
+      "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS $$ SELECT 'SECURITY DEFINER'; $$;",
+    ]) {
+      assert.ok(!rulesOf(sql).includes("security-definer-without-search-path"), sql);
+    }
+  });
+
+  await it("falls_back_token_safely_for_sql_standard_bodies", () => {
+    assert.ok(
+      rulesOf("CREATE FUNCTION f() RETURNS int LANGUAGE sql SECURITY DEFINER RETURN 1;").includes(
+        "security-definer-without-search-path",
+      ),
+    );
+    assert.ok(
+      !rulesOf(
+        "CREATE FUNCTION f() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = '' RETURN 1;",
+      ).includes("security-definer-without-search-path"),
+    );
+    assert.ok(
+      rulesOf(
+        "CREATE FUNCTION f() RETURNS int LANGUAGE sql SECURITY DEFINER /* SET search_path = '' */ RETURN 1;",
+      ).includes("security-definer-without-search-path"),
+    );
+    assert.ok(
+      rulesOf(
+        "CREATE FUNCTION f() RETURNS text LANGUAGE sql SECURITY DEFINER RETURN 'SET search_path = ''';",
+      ).includes("security-definer-without-search-path"),
+    );
+  });
+});
+
 await describe("leading-index rule (FR-DB-011)", async () => {
   const policy =
     "CREATE POLICY p ON docs FOR SELECT TO authenticated USING (owner_id = (select auth.uid()));";

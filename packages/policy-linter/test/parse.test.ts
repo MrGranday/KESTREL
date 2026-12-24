@@ -47,6 +47,9 @@ await describe("tokenizer", async () => {
     assert.ok(tokens !== null);
     assert.ok(tokens.some((token) => token.kind === "string"));
     assert.ok(!tokens.some((token) => token.kind === "word" && token.text === "USING"));
+    const bare = tokenize("SELECT $$ USING (x) $$;");
+    assert.ok(bare !== null);
+    assert.ok(!bare.some((token) => token.kind === "word" && token.text === "USING"));
   });
 
   await it("rejects_unterminated_constructs", () => {
@@ -111,6 +114,33 @@ await describe("policy parser (FR-PS-009 groundwork)", async () => {
     const off = parseSource("CREATE VIEW v WITH (security_invoker = false) AS SELECT 1;");
     assert.ok(off !== null && off.kind === "view");
     assert.equal(off.invoker, false);
+  });
+
+  await it("parses_function_security_options_and_rejects_other_shapes", () => {
+    const secured = parseSource(
+      "CREATE OR REPLACE FUNCTION public.f(x int) RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $fn$ BEGIN RETURN NEW; END; $fn$;",
+    );
+    assert.ok(secured !== null && secured.kind === "function");
+    assert.equal(secured.name, "public.f");
+    assert.equal(secured.securityDefiner, true);
+    assert.equal(secured.searchPath, "");
+
+    const plain = parseSource("CREATE FUNCTION f() RETURNS void LANGUAGE sql AS $$ SELECT 1 $$;");
+    assert.ok(plain !== null && plain.kind === "function");
+    assert.equal(plain.securityDefiner, false);
+    assert.equal(plain.searchPath, null);
+
+    const nonEmpty = parseSource(
+      "CREATE FUNCTION f() RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path = public AS 'SELECT 1';",
+    );
+    assert.ok(nonEmpty !== null && nonEmpty.kind === "function");
+    assert.equal(nonEmpty.securityDefiner, true);
+    assert.equal(nonEmpty.searchPath, "public");
+
+    assert.equal(
+      parseSource("CREATE FUNCTION f() RETURNS int LANGUAGE sql SECURITY DEFINER RETURN 1;"),
+      null,
+    );
   });
 });
 

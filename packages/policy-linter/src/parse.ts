@@ -1,18 +1,19 @@
 /**
  * Focused SQL front end — P1-E05-T03 parser engine, FR-PS-009.
  *
- * A tiny tokenizer plus a recursive-descent parser for exactly two shapes:
- * `CREATE POLICY …` and `CREATE [OR REPLACE] VIEW …`. `rules.ts` uses the
- * structured output to drive the structural findings (table, command,
- * roles, `security_invoker`), so comments/strings cannot fool them.
+ * A tiny tokenizer plus a recursive-descent parser for exactly three shapes:
+ * `CREATE POLICY …`, `CREATE [OR REPLACE] VIEW …`, and
+ * `CREATE [OR REPLACE] FUNCTION …`. `rules.ts` uses the structured output to
+ * drive the structural findings (table, command, roles, `security_invoker`,
+ * `SECURITY DEFINER`, `search_path`), so comments/strings cannot fool them.
  * Everything else returns null (fail closed — callers fall back to the
  * heuristic text rules). Output carries input offsets so later slices
  * (simulator, pgTAP explanations) can slice exact source ranges.
  *
  * Deliberate limits (documented, not hidden): single statements only;
- * dollar-quoted bodies are opaque; exotic quoting outside `"…"`/`'…'`
- * bails to null. No I/O, no dependencies, bounded input (callers enforce
- * the 1 MiB cap before calling).
+ * dollar-quoted bodies are opaque; exotic quoting outside `"…"`/`'…'` bails
+ * to null. No I/O, no dependencies, bounded input (callers enforce the
+ * 1 MiB cap before calling).
  *
  * NOTE (reviewed): the detect-object-injection warnings in this file are
  * bounded numeric indices into the local input string and token array
@@ -53,7 +54,20 @@ export interface ParsedView {
   readonly invoker: boolean;
 }
 
-export type ParsedStatement = ParsedPolicy | ParsedView | null;
+export interface ParsedFunction {
+  readonly kind: "function";
+  /** Function name (dotted, quotes stripped); null when absent. */
+  readonly name: string | null;
+  /** True when the option list contains `SECURITY DEFINER`. */
+  readonly securityDefiner: boolean;
+  /**
+   * Raw `SET search_path` value (normalised to token text; `""` means the
+   * empty string was pinned), or null when no such setting is present.
+   */
+  readonly searchPath: string | null;
+}
+
+export type ParsedStatement = ParsedPolicy | ParsedView | ParsedFunction | null;
 
 function isWordChar(code: number): boolean {
   return (
@@ -63,6 +77,40 @@ function isWordChar(code: number): boolean {
     code === 95 || // _
     code === 36 // $ (dollar-quote detection needs it)
   );
+}
+
+function isTagChar(code: number): boolean {
+  return (
+    (code >= 97 && code <= 122) ||
+    (code >= 65 && code <= 90) ||
+    (code >= 48 && code <= 57) ||
+    code === 95
+  );
+}
+
+/**
+ * Dollar-quote tag: bare `$$` or `$name$` where the name starts with a
+ * letter/underscore and continues with `[A-Za-z0-9_]`. Linear scan, no regex
+ * (avoids backtracking on adversarial `$`-heavy input).
+ */
+function isDollarTag(tag: string): boolean {
+  const n = tag.length;
+  if (n < 2 || tag.charCodeAt(0) !== 36 || tag.charCodeAt(n - 1) !== 36) {
+    return false;
+  }
+  if (n === 2) {
+    return true;
+  }
+  const first = tag.charCodeAt(1);
+  if (!isTagChar(first) || (first >= 48 && first <= 57)) {
+    return false;
+  }
+  for (let i = 2; i < n - 1; i++) {
+    if (!isTagChar(tag.charCodeAt(i))) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -103,7 +151,7 @@ export function tokenize(input: string): Token[] | null {
         return null;
       }
       const tag = input.slice(i, tagEnd + 1);
-      if (!/^\$[A-Za-z_][A-Za-z0-9_]*\$$/.test(tag)) {
+      if (!isDollarTag(tag)) {
         return null;
       }
       const bodyEnd = input.indexOf(tag, tagEnd + 1);
@@ -216,7 +264,7 @@ export function stripComments(input: string): string {
       const tagEnd = input.indexOf("$", i + 1);
       if (tagEnd !== -1) {
         const tag = input.slice(i, tagEnd + 1);
-        if (/^\$[A-Za-z_][A-Za-z0-9_]*\$$/.test(tag)) {
+        if (isDollarTag(tag)) {
           const bodyEnd = input.indexOf(tag, tagEnd + 1);
           if (bodyEnd !== -1) {
             const end = bodyEnd + tag.length;
@@ -429,7 +477,7 @@ function parseView(cursor: Cursor): ParsedView | null {
     let j = cursor.pos;
     let seenName = false;
     while (j < cursor.tokens.length) {
-      const token = cursor.tokens[j];
+      const token = cursor.tokens.at(j);
       if (token === undefined) {
         return null;
       }
@@ -480,6 +528,88 @@ function parseView(cursor: Cursor): ParsedView | null {
 }
 
 /**
+ * `CREATE [OR REPLACE] FUNCTION name(args) … AS 'body' …` focused shape.
+ *
+ * Only the security-relevant options are interpreted: the `SECURITY DEFINER`
+ * pair and a `SET search_path` value. The options are scanned token-by-token
+ * after the parameter list; string/dollar-quoted bodies are single opaque
+ * tokens, so their contents can never look like options. A function without
+ * an `AS <string>` body (e.g. SQL-standard `RETURN` bodies) returns null and
+ * falls back to the text rules. Multiple statements or an unbalanced
+ * parameter list fail closed.
+ */
+function parseFunction(cursor: Cursor): ParsedFunction | null {
+  if (isWord(peek(cursor), "or")) {
+    cursor.pos++;
+    if (!isWord(peek(cursor), "replace")) {
+      return null;
+    }
+    cursor.pos++;
+  }
+  if (!isWord(peek(cursor), "function")) {
+    return null;
+  }
+  cursor.pos++;
+  const name = takeDottedName(cursor);
+  if (name === null || takeParenInner(cursor) === null) {
+    return null;
+  }
+  let end = cursor.tokens.length;
+  while (end > cursor.pos) {
+    const tail = cursor.tokens.at(end - 1);
+    if (tail?.kind === "punct" && tail.text === ";") {
+      end--;
+    } else {
+      break;
+    }
+  }
+  let securityDefiner = false;
+  let searchPath: string | null = null;
+  let hasStringBody = false;
+  for (let j = cursor.pos; j < end; j++) {
+    const token = cursor.tokens.at(j);
+    if (token === undefined) {
+      return null;
+    }
+    if (token.kind === "punct" && token.text === ";") {
+      return null;
+    }
+    if (token.kind !== "word") {
+      continue;
+    }
+    const word = token.text.toLowerCase();
+    const next = cursor.tokens.at(j + 1);
+    if (word === "security" && next?.kind === "word" && next.text.toLowerCase() === "definer") {
+      securityDefiner = true;
+    }
+    if (word === "as" && next?.kind === "string") {
+      hasStringBody = true;
+    }
+    if (word === "set" && next?.kind === "word" && next.text.toLowerCase() === "search_path") {
+      let k = j + 2;
+      const operator = cursor.tokens.at(k);
+      if (
+        (operator?.kind === "punct" && operator.text === "=") ||
+        (operator?.kind === "word" && operator.text.toLowerCase() === "to")
+      ) {
+        k++;
+      }
+      const value = cursor.tokens.at(k);
+      if (
+        value !== undefined &&
+        (value.kind === "string" || value.kind === "quoted" || value.kind === "word")
+      ) {
+        searchPath = value.text;
+      }
+    }
+  }
+  if (!hasStringBody) {
+    return null;
+  }
+  return { kind: "function", name, securityDefiner, searchPath };
+}
+
+/**
  * Parse one statement. Tokenizes `source`, then parses with offsets intact,
  * so `using` and `check` are exact source slices. Returns the structured
  * form, or null for anything else (other statements, malformed shapes,
@@ -500,5 +630,12 @@ export function parseSource(source: string): ParsedStatement {
     return parsePolicy(cursor);
   }
   // CREATE [OR REPLACE] VIEW — parseView handles the optional prefix.
-  return parseView(cursor);
+  const view = parseView(cursor);
+  if (view !== null) {
+    return view;
+  }
+  // CREATE [OR REPLACE] FUNCTION — parseView may have advanced the cursor
+  // while rejecting another shape, so restart at the token after CREATE.
+  cursor.pos = 1;
+  return parseFunction(cursor);
 }

@@ -47,6 +47,7 @@ export type RuleId =
   | "null-unsafe-uid"
   | "user-metadata"
   | "unwrapped-uid"
+  | "unwrapped-helper"
   | "missing-leading-index"
   | "security-definer-without-search-path"
   | "view-without-security-invoker";
@@ -213,16 +214,62 @@ function unparsedFunctionSecurity(statement: string): FunctionSecurity {
   return { securityDefiner, searchPath };
 }
 
-/** True when every auth.uid() call is wrapped as `(select auth.uid())`. */
-function allHelpersWrapped(statement: string): boolean {
-  const calls = statement.matchAll(/auth\.uid\s*\(\)/gi);
-  for (const call of calls) {
-    const before = statement.slice(0, call.index ?? 0);
-    if (!/\(\s*select\s*$/i.test(before)) {
-      return false;
+interface AuthHelperCall {
+  readonly name: string;
+  readonly start: number;
+}
+
+/**
+ * Linear scan for zero-argument `auth.<name>()` helper calls outside
+ * identifier boundaries (`myauth.uid()` is not a call). Names are lower-cased.
+ */
+function authHelperCalls(statement: string): AuthHelperCall[] {
+  const lower = statement.toLowerCase();
+  const calls: AuthHelperCall[] = [];
+  let from = 0;
+  for (;;) {
+    const idx = lower.indexOf("auth.", from);
+    if (idx === -1) {
+      return calls;
     }
+    if (idx > 0 && isIdentChar(lower.charAt(idx - 1))) {
+      from = idx + 1;
+      continue;
+    }
+    const nameStart = idx + "auth.".length;
+    if (!isIdentStart(lower.charAt(nameStart))) {
+      from = idx + 1;
+      continue;
+    }
+    let j = nameStart;
+    while (j < lower.length && lower.charAt(j) !== "." && isIdentChar(lower.charAt(j))) {
+      j++;
+    }
+    const name = lower.slice(nameStart, j);
+    let k = j;
+    while (isWs(lower.charAt(k))) {
+      k++;
+    }
+    if (lower.charAt(k) !== "(") {
+      from = idx + 1;
+      continue;
+    }
+    k++;
+    while (isWs(lower.charAt(k))) {
+      k++;
+    }
+    if (lower.charAt(k) !== ")") {
+      from = idx + 1;
+      continue;
+    }
+    calls.push({ name, start: idx });
+    from = k + 1;
   }
-  return true;
+}
+
+/** True when the call starts inside `(select …` (planner-cached wrapper). */
+function isWrappedHelper(statement: string, start: number): boolean {
+  return /\(\s*select\s*$/i.test(statement.slice(0, start));
 }
 
 function isWs(ch: string | undefined): boolean {
@@ -584,12 +631,26 @@ function lintPolicyStatement(statement: string, parsed: ParsedPolicy | null): Fi
       table,
     });
   }
-  if (!allHelpersWrapped(body)) {
+  const helperCalls = authHelperCalls(body);
+  const unwrappedHelpers = helperCalls.filter((call) => !isWrappedHelper(body, call.start));
+  if (unwrappedHelpers.some((call) => call.name === "uid")) {
     findings.push({
       rule: "unwrapped-uid",
       severity: "warning",
       message:
         "Wrap helper calls as (select auth.uid()) so the planner evaluates them once per statement.",
+      table,
+    });
+  }
+  const otherHelpers = [
+    ...new Set(unwrappedHelpers.filter((call) => call.name !== "uid").map((call) => call.name)),
+  ].sort();
+  if (otherHelpers.length > 0) {
+    const helper = otherHelpers[0];
+    findings.push({
+      rule: "unwrapped-helper",
+      severity: "warning",
+      message: `Wrap per-row helper call auth.${helper}() as (select auth.${helper}()) so the planner evaluates it once per statement.`,
       table,
     });
   }

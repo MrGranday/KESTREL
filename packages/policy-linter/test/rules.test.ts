@@ -121,6 +121,42 @@ await describe("policy linter corpus (FR-PS-009 subset)", async () => {
   });
 });
 
+await describe("unwrapped auth helper rule (FR-PS-009)", async () => {
+  await it("flags_non_uid_helpers_and_accepts_wrapped_calls", () => {
+    const jwt =
+      "CREATE POLICY p ON t FOR SELECT TO authenticated USING ((auth.jwt() ->> 'role') = 'admin');";
+    assert.ok(rulesOf(jwt).includes("unwrapped-helper"));
+    const wrapped =
+      "CREATE POLICY p ON t FOR SELECT TO authenticated USING (((select auth.jwt()) ->> 'role') = 'admin');";
+    assert.ok(!rulesOf(wrapped).includes("unwrapped-helper"));
+    const email = "CREATE POLICY p ON t FOR SELECT TO authenticated USING (owner = auth.email());";
+    assert.ok(rulesOf(email).includes("unwrapped-helper"));
+  });
+
+  await it("handles_case_whitespace_and_mixed_helper_calls", () => {
+    const spaced =
+      "CREATE POLICY p ON t FOR SELECT TO authenticated USING (auth.jwt( ) IS NOT NULL AND owner = auth.uid());";
+    const rules = rulesOf(spaced);
+    assert.ok(rules.includes("unwrapped-helper"));
+    assert.ok(rules.includes("unwrapped-uid"));
+    const mixed =
+      "CREATE POLICY p ON t FOR SELECT TO authenticated USING (owner = (select auth.uid()) AND auth.jwt() IS NOT NULL);";
+    const mixedRules = rulesOf(mixed);
+    assert.ok(mixedRules.includes("unwrapped-helper"));
+    assert.ok(!mixedRules.includes("unwrapped-uid"));
+  });
+
+  await it("ignores_lookalikes_names_and_comments", () => {
+    for (const sql of [
+      "CREATE POLICY p ON t FOR SELECT TO authenticated USING (myauth.jwt() IS NOT NULL);",
+      'CREATE POLICY "auth.jwt()" ON t FOR SELECT TO authenticated USING (true);',
+      "CREATE POLICY p ON t FOR SELECT TO authenticated USING (true /* auth.jwt() */);",
+    ]) {
+      assert.ok(!rulesOf(sql).includes("unwrapped-helper"), sql);
+    }
+  });
+});
+
 await describe("missing-with-check rule (FR-PS-001 static rules)", async () => {
   await it("flags_write_policies_without_check_and_ignores_reads", () => {
     for (const sql of [

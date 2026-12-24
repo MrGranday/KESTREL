@@ -44,6 +44,7 @@ test-contract:
 	node --test services\control-plane\test\*contract*.test.ts
 
 security:
+	node --test tests\security\security.test.ts
 	cargo deny check 2>&1 || echo "cargo-deny not installed (SEC-SC-01: pending)"
 	@echo "secrets scan: PENDING — add gitleaks/trufflehog in CI (SEC-SEC-01)"
 

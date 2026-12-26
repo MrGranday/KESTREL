@@ -65,6 +65,19 @@ suite skips cleanly when it is absent.
 - For parsers, add adversarial and fuzz-style cases.
 - Never weaken a test to pass.
 
+
+## Live issue filters
+
+These links open the live issue list filtered by label, so they stay current as issues are opened and closed:
+
+- [Beginner issues](https://github.com/MrGranday/KESTREL/issues?q=is%3Aissue+is%3Aopen+label%3Abeg)
+- [Intermediate issues](https://github.com/MrGranday/KESTREL/issues?q=is%3Aissue+is%3Aopen+label%3Aintermediate)
+- [Advanced issues](https://github.com/MrGranday/KESTREL/issues?q=is%3Aissue+is%3Aopen+label%3Aadvanced)
+- [Good first issues](https://github.com/MrGranday/KESTREL/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
+- [Unassigned good first issues](https://github.com/MrGranday/KESTREL/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22+no%3Aassignee)
+
+New to the project vocabulary? Start with the [glossary](GLOSSARY.md), then come back here and claim an issue.
+
 ## 5. Implement in small steps
 
 - Keep the public surface typed and bounded.

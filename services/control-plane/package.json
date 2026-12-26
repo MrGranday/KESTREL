@@ -20,19 +20,19 @@
     "node": ">=24.19.0"
   },
   "dependencies": {
-    "fastify": "5.12.8",
+    "fastify": "5.12.10",
     "pg": "8.23.1"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@kestrel/sdk-js": "file:../../packages/sdk-js",
-    "@types/node": "24.19.4",
+    "@types/node": "24.19.5",
     "@types/pg": "8.23.1",
-    "eslint": "10.16.0",
+    "eslint": "10.17.0",
     "eslint-plugin-security": "4.2.1",
-    "globals": "17.15.0",
-    "prettier": "3.10.1",
+    "globals": "17.15.1",
+    "prettier": "3.10.3",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.74.0"
+    "typescript-eslint": "8.77.0"
   }
 }
